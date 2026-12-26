@@ -32,7 +32,7 @@
 
 ## 和风天气查询频率
 
-- `.github/workflows/weather-refresh.yml` 每小时第 17 分钟和第 32 分钟各尝试触发一次，以降低 GitHub 丢弃单次定时事件的影响。每次定时运行先检查 `weather.json` 是否已在当前 UTC 小时生成，已刷新则跳过；`build-static.mjs` 每次关闭缓存并生成一份快照，`core.mjs` 在配置完整时最多向和风 `/weather/v1/hourly/...` 查询 1 次。因此正常情况下仍是 **最多 24 次/日**。
+- `.github/workflows/weather-refresh.yml` 每 10 分钟探测一次，以绕开 GitHub 稀疏小时级 `schedule` 未投递的问题。每次定时运行先检查 `weather.json` 是否已在当前 UTC 小时生成，已刷新则跳过；`build-static.mjs` 每次关闭缓存并生成一份快照，`core.mjs` 在配置完整时最多向和风 `/weather/v1/hourly/...` 查询 1 次。因此和风查询仍是 **最多 24 次/日**，只是定时探测更密。
 - 按 30 天月份估算为 **720 次/月**；28–31 天自然月对应约 **672–744 次/月**。`workflow_dispatch` 手动运行，以及天气管线文件更新触发的运行，每次会再增加最多 1 次查询；GitHub 的定时任务可能延迟或跳过，所以实际次数也可能略低。
 - 手机端通常只读取 GitHub Pages 上的 `weather.json` 快照，不会直接向和风发起查询；和风凭据只由 GitHub Actions 使用。
 
