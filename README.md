@@ -1,4 +1,4 @@
-# 穿搭助手（冬季 v0.3）· 使用与维护说明
+# 穿搭助手（冬季 v0.4）· 使用与维护说明
 
 ## 文件结构
 | 文件 | 作用 |
@@ -25,7 +25,13 @@
 - **新增照片**：放进 `D:\work\daily use\冬季男士服饰穿搭\`（按 `编号 空格 规范名.png` 命名），告诉我重新生成缩略图并加上 `items[]`。
 
 ## 数据版本
-- 当前：`meta.version = 2026-12-26`，`appVersion = 冬季 v0.3`
+- 当前：`meta.version = 2026-12-26`，`appVersion = 冬季 v0.4`
 - 天气：GitHub Actions 每小时以和风天气为主通道生成同源 `weather.json`，缺少过去小时时由 Open-Meteo 补齐；手机读取快照失败时会直接请求 Open-Meteo。`meta.weatherGatewayUrl` 当前为 `./weather.json`。
 - 失败顺序：网关/Open-Meteo 都失败 → 手机上次成功缓存（标注「上次缓存」）→ 手动改天气（标注「手动输入」）。
 - 不计算骑行风寒（防风被已配置）。
+
+## 和风天气查询频率
+
+- `.github/workflows/weather-refresh.yml` 的定时计划为每小时第 17 分钟运行一次；`build-static.mjs` 每次关闭缓存并生成一份快照，`core.mjs` 在配置完整时最多向和风 `/weather/v1/hourly/...` 查询 1 次。因此正常情况下是 **24 次/日**。
+- 按 30 天月份估算为 **720 次/月**；28–31 天自然月对应约 **672–744 次/月**。`workflow_dispatch` 手动运行，以及天气管线文件更新触发的运行，每次会再增加最多 1 次查询；GitHub 的定时任务可能延迟或跳过，所以实际次数也可能略低。
+- 手机端通常只读取 GitHub Pages 上的 `weather.json` 快照，不会直接向和风发起查询；和风凭据只由 GitHub Actions 使用。
