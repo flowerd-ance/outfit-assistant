@@ -7,6 +7,9 @@
   var DATA = window.DATA, E = window.OutfitEngine;
   var $ = function (id) { return document.getElementById(id); };
   var RAW_KEY = "outfit_raw_v1";
+  var HISTORY_KEY = "outfit_wear_history_v1";
+  var PLAN_KEY = "outfit_wear_plan_v1";
+  var SOCIAL_KEY = "social";
   var weatherReqId = 0, weatherCtrl = null;
   var installPrompt = null;
 
@@ -72,6 +75,29 @@
     if (!m) return dateStr;
     var d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + n));
     return d.getUTCFullYear() + "-" + pad2(d.getUTCMonth() + 1) + "-" + pad2(d.getUTCDate());
+  }
+  function readStore(key, fallback) {
+    try { return JSON.parse(localStorage.getItem(key)) || fallback; }
+    catch (e) { return fallback; }
+  }
+  function writeStore(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {}
+  }
+  function isRotationPurpose(purpose) { return purpose === "date" || purpose === "casual"; }
+  function storedHistory() { return readStore(HISTORY_KEY, {}); }
+  function storedPlans() { return readStore(PLAN_KEY, {}); }
+  function historyFor(purpose, history) {
+    if (history[SOCIAL_KEY]) return history[SOCIAL_KEY];
+    if (history[purpose]) return history[purpose];
+    if (!DATA.rotationSeed) return null;
+    return DATA.rotationSeed[SOCIAL_KEY] || DATA.rotationSeed[purpose] || null;
+  }
+  function confirmedFor(purpose, date, outfitId) {
+    var history = storedHistory();
+    var stored = history[SOCIAL_KEY] || history[purpose];
+    var seed = DATA.rotationSeed && (DATA.rotationSeed[SOCIAL_KEY] || DATA.rotationSeed[purpose]);
+    var record = stored || seed || null;
+    return !!(record && record.date === date && record.outfitId === outfitId);
   }
   function weatherIcon(cond, rain) {
     if (rain || /雨/.test(cond)) return "🌧️";
@@ -175,6 +201,13 @@
         .then(function (json) {
           clearTimeout(timer);
           if (reqId !== weatherReqId) return "stale";
+          if (source.kind === "gateway") {
+            var snapshotMs = Number(json && (json.generatedAtMs || json.fetchedAtMs));
+            var maxAgeMs = (Number(DATA.meta.weatherSnapshotMaxAgeMinutes) || 75) * 60 * 1000;
+            if (Number.isFinite(snapshotMs) && Date.now() - snapshotMs > maxAgeMs) {
+              throw new Error("快照已超过 " + Math.round(maxAgeMs / 60000) + " 分钟未更新");
+            }
+          }
           saveWeatherPayload(json, source);
           weatherCtrl = null;
           if (!state.manual) updateWeather();
@@ -283,12 +316,61 @@
       $("result").innerHTML = '<div class="card empty-box">' + esc(state.weatherMsg || "还没拿到天气：请先刷新天气或手动改天气。") + "</div>";
       return;
     }
-    var r = E.recommend({ purpose: state.purpose, weather: state.weather });
+    var recommendOpts = { purpose: state.purpose, weather: state.weather };
+    var rotationPurpose = isRotationPurpose(state.purpose);
+    var history = storedHistory();
+    var plans = storedPlans();
+    var plan = rotationPurpose ? plans[SOCIAL_KEY] : null;
+    if (rotationPurpose) {
+      // 上一次推荐如果跨到了新的一天且没有用户确认记录，就视为穿过的主推，
+      // 用它推进轮换；同一天重复查询则以 plan 锁定，不会每点一次就换一套。
+      var latestActual = historyFor(state.purpose, history);
+      if (plan && plan.date < state.date && (!latestActual || !latestActual.date || plan.date > latestActual.date)) {
+        history[SOCIAL_KEY] = {
+          outfitId: plan.outfitId, name: plan.name, date: plan.date,
+          outer: plan.outer, bottom: plan.bottom, source: "recommended"
+        };
+        writeStore(HISTORY_KEY, history);
+      }
+      var previous = historyFor(state.purpose, history);
+      if (plan && plan.date === state.date) recommendOpts.lockedId = plan.outfitId;
+      else if (previous) recommendOpts.previous = previous;
+    }
+    var r = E.recommend(recommendOpts);
     state.result = r;
+    if (rotationPurpose && r && r.main) {
+      if (!plan || plan.date !== state.date) {
+        var plannedIds = r.main.items.map(function (x) { return x.id; });
+        plans[SOCIAL_KEY] = {
+          date: state.date, outfitId: r.main.id, name: r.main.name,
+          outer: E.outerOf({ items: plannedIds }), bottom: E.bottomOf({ items: plannedIds })
+        };
+        writeStore(PLAN_KEY, plans);
+      }
+    }
     renderResult(r);
     if (scroll) {
       setTimeout(function () { var el = $("result"); if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 60);
     }
+  }
+
+  function recordWear(slot) {
+    var r = state.result;
+    var picked = slot === "alt" ? r && r.alt : (slot === "third" ? r && r.third : r && r.main);
+    if (!picked || !isRotationPurpose(state.purpose)) return;
+    var ids = picked.items.map(function (x) { return x.id; });
+    var record = {
+      outfitId: picked.id, name: picked.name, date: state.date,
+      outer: E.outerOf({ items: ids }), bottom: E.bottomOf({ items: ids }),
+      source: "confirmed", confirmedAt: Date.now()
+    };
+    var history = storedHistory();
+    history[SOCIAL_KEY] = record;
+    writeStore(HISTORY_KEY, history);
+    var plans = storedPlans();
+    plans[SOCIAL_KEY] = record;
+    writeStore(PLAN_KEY, plans);
+    renderResult(r);
   }
 
   function phChar(it) {
@@ -342,6 +424,14 @@
     if (!arr || !arr.length) return "";
     return '<ul class="' + cls + '">' + arr.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>";
   }
+  function wearControlsHtml(slot, outfit) {
+    if (!outfit || !isRotationPurpose(state.purpose)) return "";
+    var selected = confirmedFor(state.purpose, state.date, outfit.id);
+    var name = slot === "third" ? "备选2" : (slot === "alt" ? "备选1" : "主推");
+    var label = selected ? "已记录：这次穿这套" : "我穿了" + name + "，点此记住";
+    var hint = slot === "main" ? '<div class="rotation-hint">约会 / 逛街会记录实际穿的那套；下一次会同时更换外套和下装。</div>' : "";
+    return '<div class="wear-row">' + hint + '<button type="button" class="wear-btn' + (selected ? " selected" : "") + '" data-wear="' + slot + '" aria-pressed="' + (selected ? "true" : "false") + '">' + label + "</button></div>";
+  }
 
   function renderResult(r) {
     if (!r || r.error) {
@@ -368,17 +458,30 @@
       (r.checklist && r.checklist.length
         ? '<div class="block"><h3>出门检查</h3><div class="check-list">' + r.checklist.map(function (c) { return '<span class="check-chip">✓ ' + esc(c) + "</span>"; }).join("") + "</div></div>"
         : "") +
+      wearControlsHtml("main", r.main) +
       "</section>";
 
     /* 备选 */
     html += '<section class="card alt-card">' +
-      '<div class="eyebrow">备选方案（1 套）</div>' +
+      '<div class="eyebrow">备选方案（' + (r.third ? "2 套" : "1 套") + '）</div>' +
       '<h2 class="outfit-title">' + esc(r.alt ? r.alt.name : "暂无备选") + "</h2>" +
       (r.alt
         ? '<div class="items-list">' + renderItemRows(r.alt.items) + "</div>" +
           (r.alt.tips && r.alt.tips.length ? '<div class="tips-line">💡 ' + esc(r.alt.tips.join("；")) + "</div>" : "")
         : "") +
+      wearControlsHtml("alt", r.alt) +
       "</section>";
+
+    /* 第三套：约会/逛街专属 */
+    if (r.third) {
+      html += '<section class="card alt-card third-card">' +
+        '<div class="eyebrow">备选方案 2</div>' +
+        '<h2 class="outfit-title">' + esc(r.third.name) + "</h2>" +
+        '<div class="items-list">' + renderItemRows(r.third.items) + "</div>" +
+        (r.third.tips && r.third.tips.length ? '<div class="tips-line">💡 ' + esc(r.third.tips.join("；")) + "</div>" : "") +
+        wearControlsHtml("third", r.third) +
+        "</section>";
+    }
 
     var box = $("result");
     box.innerHTML = html;
@@ -387,6 +490,9 @@
     });
     var mbtn = box.querySelector('[data-action="manual"]');
     if (mbtn) mbtn.addEventListener("click", openManual);
+    box.querySelectorAll("[data-wear]").forEach(function (btn) {
+      btn.addEventListener("click", function () { recordWear(btn.getAttribute("data-wear")); });
+    });
   }
 
   /* ---------------- 单品详情 ---------------- */
@@ -607,7 +713,7 @@
     $("aboutUpdated").textContent = DATA.meta.updated;
     var gatewayConfigured = !!String(DATA.meta.weatherGatewayUrl || "").trim();
     $("aboutWeather").textContent = gatewayConfigured
-      ? "通过穿搭助手天气网关获取：和风天气为主通道；和风失败时改用 Open-Meteo，缺少过去小时时只由 Open-Meteo 补齐。服务端和手机端都会缓存最近一次成功结果，仍失败时可手动输入。实际来源以天气卡为准。"
+      ? "优先读取 GitHub Pages 定时快照：和风天气为主通道，缺少过去小时时只由 Open-Meteo 补齐；和风失败、快照超过 75 分钟未更新或读取失败时改用 Open-Meteo。手机端会缓存最近一次成功结果，仍失败时可手动输入。实际来源以天气卡为准。"
       : "当前未配置天气网关，网页直接使用 Open-Meteo。配置网关后将按「和风天气主通道 → Open-Meteo 兜底」运行，缓存和手动输入仍作最后回退。";
   }
 

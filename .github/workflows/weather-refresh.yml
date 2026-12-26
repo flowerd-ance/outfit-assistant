@@ -1,5 +1,7 @@
 name: Refresh weather snapshot
 
+# 每小时生成同源快照；双定时点由快照当前小时检查去重。
+
 on:
   workflow_dispatch:
   schedule:

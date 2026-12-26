@@ -55,7 +55,7 @@ const CASES = [
   ["#8 正式 -2–4°C 晴", "formal", { tMin: -2, tMax: 4 }, "D-F-04", "D-F-05"],
   ["#9 约会 11–16°C 晴", "date", { tMin: 11, tMax: 16 }, "D-C-02", "D-C-03"],
   ["#10 休闲 7–12°C 晴", "casual", { tMin: 7, tMax: 12 }, "D-CS-01", "D-S-05"],
-  ["#11 休闲 -1–5°C 晴", "casual", { tMin: -1, tMax: 5 }, "D-F-03", "D-F-01"],
+  ["#11 休闲 -1–5°C 晴", "casual", { tMin: -1, tMax: 5 }, "D-K-03", "D-K-02"],
   ["#12 通勤 3–8°C 大雨", "commute", { tMin: 3, tMax: 8, rain: true, storm: true, condition: "大雨", precipProb: 90 }, "R-K-01", "R-K-02"],
   ["#13 办事 2–7°C 阴", "errand", { tMin: 2, tMax: 7, condition: "阴" }, "D-K-01", "D-K-02"],
   ["#14 通勤 8–17°C 晴", "commute", { tMin: 8, tMax: 17 }, "D-S-01", "D-S-02"],
@@ -63,7 +63,7 @@ const CASES = [
   ["#16 正式 4–8°C 小雨", "formal", { tMin: 4, tMax: 8, rain: true, condition: "小雨", precipProb: 60 }, "R-FK-01", "R-K-01"],
   ["#17 通勤 13–19°C 晴", "commute", { tMin: 13, tMax: 19 }, "D-C-01", "D-C-03"],
   ["#18 通勤 19–24°C 晴", "commute", { tMin: 19, tMax: 24 }, "D-W-01", "D-W-02"],
-  ["#19 约会 5–8°C 晴", "date", { tMin: 5, tMax: 8 }, "D-K-02", "D-K-01"]
+  ["#19 约会 5–8°C 晴", "date", { tMin: 5, tMax: 8 }, "D-K-03", "D-K-02"]
 ];
 for (const [name, purpose, over, mainId, altId] of CASES) {
   t(name, () => {
@@ -161,6 +161,128 @@ t("formal+rain：主推为正式雨天模板，备选为功能雨天模板", () 
   const r = rec("formal", { tMin: 8, tMax: 12, rain: true, precipProb: 80 });
   assert.ok(/^R-F/.test(r.main.id));
   assert.ok(!/^R-F/.test(r.alt.id));
+});
+
+/* ---------- 2b. 保暖层次与约会/逛街轮换 ---------- */
+const OUTER = o => E.outerOf({ items: ids(o) });
+const BOTTOM = o => E.bottomOf({ items: ids(o) });
+const coldTemps = { W: 15, C: 12, S: 8, K: 3, F: -2 };
+
+t("保暖层次：C/S 外套内至少 2 层；K/F 约会与逛街至少 3 层", () => {
+  for (const purpose of ["date", "casual"]) {
+    for (const [band, tMin] of Object.entries(coldTemps)) {
+      for (const rain of [false, true]) {
+        const r = rec(purpose, { tMin, tMax: tMin + 4, rain, precipProb: rain ? 80 : 0 });
+        assert.ok(r.third, purpose + "/" + band + "/" + rain + " 缺少第三套");
+        for (const x of [r.main, r.alt, r.third]) {
+          const target = band === "W" ? 1 : (band === "K" || band === "F" ? 3 : 2);
+          assert.ok(x.layerPlan.inner >= target, x.id + " 外套内只有 " + x.layerPlan.inner + " 层");
+          assert.strictEqual(x.layerPlan.totalUpper, x.layerPlan.inner + 1, x.id + " 上身总件数不对");
+        }
+      }
+    }
+  }
+});
+
+t("真实反馈：渔夫大衣约会方案加开衫，并提示冷档防风较弱", () => {
+  const outfit = DATA.outfits.find(x => x.id === "D-K-01");
+  assert.ok(outfit.items.includes("base01") && outfit.items.includes("top14") && outfit.items.includes("top15"));
+  assert.ok(outfit.tips.join(" ").includes("炭灰开衫"));
+  const r = rec("date", { tMin: 1.7, tMax: 3.2, departTime: "15:00", returnTime: "18:30" });
+  assert.ok(r.alt.tips.join(" ").includes("防风较弱"), "渔夫大衣备选应有防风提醒");
+  assert.strictEqual(r.main.layerPlan.inner, 3);
+});
+
+t("约会/逛街固定给 3 套，且三套的外套+下装组合互不重复", () => {
+  for (const purpose of ["date", "casual"]) {
+    for (const [band, tMin] of Object.entries(coldTemps)) {
+      for (const rain of [false, true]) {
+        const r = rec(purpose, { tMin, tMax: tMin + 4, rain, precipProb: rain ? 80 : 0 });
+        const sets = [r.main, r.alt, r.third];
+        assert.ok(sets.every(Boolean), purpose + "/" + band + "/" + rain + " 不足 3 套");
+        const pairs = new Set(sets.map(x => OUTER(x) + "/" + BOTTOM(x)));
+        assert.strictEqual(pairs.size, 3, purpose + "/" + band + "/" + rain + " 存在重复外套+下装组合");
+        assert.ok(new Set(sets.map(OUTER)).size >= 2, purpose + "/" + band + "/" + rain + " 三套只有一种外套");
+      }
+    }
+  }
+});
+
+t("约会/逛街：黑色羽绒服最多出现一套，至少两套用其它外套", () => {
+  for (const purpose of ["date", "casual"]) {
+    for (const [band, tMin] of Object.entries(coldTemps)) {
+      for (const rain of [false, true]) {
+        const r = rec(purpose, { tMin, tMax: tMin + 4, rain, precipProb: rain ? 80 : 0 });
+        const sets = [r.main, r.alt, r.third];
+        const downCount = sets.filter(x => OUTER(x) === "outer06").length;
+        assert.ok(downCount <= 1, purpose + "/" + band + "/" + rain + " 黑色羽绒出现 " + downCount + " 套");
+      }
+    }
+  }
+});
+
+t("约会/逛街轮换：实际记录后，下次主推同时更换外套和下装", () => {
+  for (const purpose of ["date", "casual"]) {
+    for (const [band, tMin] of Object.entries(coldTemps)) {
+      for (const rain of [false, true]) {
+        const weather = wx({ tMin, tMax: tMin + 4, rain, precipProb: rain ? 80 : 0 });
+        const queue = [null], seen = new Set();
+        while (queue.length) {
+          const previous = queue.shift();
+          const next = E.recommend({ purpose, weather, previous: previous || undefined });
+          assert.strictEqual(next.main && next.alt && next.third ? 3 : 0, 3, purpose + "/" + band + "/" + rain + " 轮换后不足 3 套");
+          if (previous) {
+            assert.strictEqual(next.rotation.applied, true, purpose + "/" + band + "/" + rain + " 未应用轮换");
+            assert.notStrictEqual(OUTER(next.main), previous.outer, previous.outfitId + " 后外套重复");
+            assert.notStrictEqual(BOTTOM(next.main), previous.bottom, previous.outfitId + " 后下装重复");
+          }
+          const sets = [next.main, next.alt, next.third];
+          assert.ok(sets.filter(x => OUTER(x) === "outer06").length <= 1);
+          assert.strictEqual(new Set(sets.map(x => OUTER(x) + "/" + BOTTOM(x))).size, 3);
+          for (const picked of sets) {
+            const key = OUTER(picked) + "/" + BOTTOM(picked);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            queue.push({ outfitId: picked.id, name: picked.name, outer: OUTER(picked), bottom: BOTTOM(picked) });
+          }
+        }
+      }
+    }
+  }
+});
+
+t("今天实际穿的第二套：下次约会或逛街都避开渔夫大衣和拉绒裤，改穿三层内搭羽绒方案", () => {
+  const weather = wx({ tMin: 1.7, tMax: 3.2, departTime: "15:00", returnTime: "18:30" });
+  for (const purpose of ["date", "casual"]) {
+    const r = E.recommend({ purpose, weather, previous: DATA.rotationSeed.social });
+    assert.strictEqual(OUTER(r.main), "outer06");
+    assert.notStrictEqual(BOTTOM(r.main), "bottom07");
+    assert.ok(r.main.layerPlan.inner >= 3, "下次主推仍不足三层内搭");
+    assert.ok(r.reasons.join(" ").includes("轮换"));
+  }
+});
+
+t("同一天锁定：已确定的方案重复查询时保持不变", () => {
+  const weather = wx({ tMin: 1.7, tMax: 3.2, departTime: "15:00", returnTime: "18:30" });
+  const first = E.recommend({ purpose: "date", weather, previous: DATA.rotationSeed.social });
+  const again = E.recommend({ purpose: "date", weather, previous: DATA.rotationSeed.social, lockedId: first.main.id });
+  assert.strictEqual(again.main.id, first.main.id);
+  assert.strictEqual(again.alt.id, first.alt.id);
+  assert.strictEqual(again.third.id, first.third.id);
+  assert.strictEqual(again.rotation.locked, true);
+});
+
+t("轮换不误选天气：晴天优先三套晴天方案，雨天跨天气时仍提示带伞", () => {
+  const sunnyPrevious = { outfitId: "D-K-02", name: "冷冬约会·炭灰开衫", outer: "outer03", bottom: "bottom11" };
+  const sunny = E.recommend({ purpose: "date", weather: wx({ tMin: 3, tMax: 8, rain: false }), previous: sunnyPrevious });
+  for (const x of [sunny.main, sunny.alt, sunny.third]) {
+    assert.strictEqual(x.weather, "dry", "晴天混入雨天模板 " + x.id);
+    assert.ok(!x.tips.join(" ").includes("务必带伞"));
+  }
+  const rainy = rec("date", { tMin: 15, tMax: 20, rain: true, precipProb: 80 });
+  const cross = [rainy.main, rainy.alt, rainy.third].find(x => x.weather === "dry");
+  assert.ok(cross, "雨天第三套应跨天气补足多样性");
+  assert.ok(cross.tips.join(" ").includes("带伞"), "雨天跨天气方案缺少带伞提醒");
 });
 
 /* ---------- 3. 天气时间窗 ---------- */

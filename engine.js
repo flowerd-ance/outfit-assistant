@@ -17,6 +17,9 @@
   var HEAVY_CODES = { 65: 1, 67: 1, 82: 1, 95: 1, 96: 1, 99: 1 };
   var LAYER = { "外套": "外层", "打底": "打底", "上装": "中层/内搭", "下装": "下装", "鞋": "鞋", "配饰": "配饰" };
   var ORDER = { "外层": 0, "打底": 1, "中层/内搭": 2, "下装": 3, "袜子": 4, "鞋": 5, "配饰": 6 };
+  var ROTATION_PURPOSES = { date: 1, casual: 1 };
+  var THERMAL_TOPS = ["base01", "base03"];
+  var THERMAL_BOTTOMS = ["base02", "base04"];
 
   function round1(x) { return Math.round(x * 10) / 10; }
   function fmtTemp(x) { return (Math.round(x * 10) / 10).toString().replace(/\.0$/, ""); }
@@ -147,6 +150,126 @@
     var it = (o.items || []).find(function (id) { return id.indexOf("outer") === 0; });
     return it || "";
   }
+  function bottomOf(o) {
+    var it = (o.items || []).find(function (id) { return id.indexOf("bottom") === 0; });
+    return it || "";
+  }
+
+  /* ---------- 保暖层次 ---------- */
+  function minInnerLayers(band, purpose) {
+    if (band === "W") return 1;
+    if (ROTATION_PURPOSES[purpose] && (band === "K" || band === "F")) return 3;
+    return 2;
+  }
+
+  function prepareCandidate(o, data, band, purpose) {
+    var byId = {};
+    (data.items || []).forEach(function (it) { byId[it.id] = it; });
+    var copy = Object.assign({}, o, {
+      items: (o.items || []).slice(),
+      notes: Object.assign({}, o.notes || {}),
+      tips: (o.tips || []).slice()
+    });
+    var minimum = minInnerLayers(band, purpose);
+    var inner = copy.items.filter(function (id) {
+      var it = byId[id];
+      return THERMAL_TOPS.indexOf(id) >= 0 || !!(it && it.category === "上装");
+    });
+    var added = [];
+    if (inner.length < minimum && !hasAny(copy.items, THERMAL_TOPS) && hasAny(copy.items, ["base01", "base02", "base03", "base04"]) === false) {
+      copy.items.push("base01", "base02");
+      copy.notes.base01 = "贴身加穿薄保暖内衣上衣；领口不外露";
+      copy.notes.base02 = "配套加穿保暖长裤；高腰宽腰头，坐下不勒";
+      added.push("base01", "base02");
+      inner.push("base01");
+    } else if (inner.length < minimum && !hasAny(copy.items, THERMAL_TOPS)) {
+      copy.items.push("base01");
+      copy.notes.base01 = "贴身加穿薄保暖内衣上衣；领口不外露";
+      added.push("base01");
+      inner.push("base01");
+    }
+    return {
+      o: copy,
+      order: data.outfits.indexOf(o),
+      minimumInner: minimum,
+      innerCount: inner.length,
+      totalUpper: inner.length + (outerOf(copy) ? 1 : 0),
+      added: added,
+      short: inner.length < minimum
+    };
+  }
+
+  function candidateScore(x, purpose, band) {
+    var primary = scoreOf(x.o, purpose, band);
+    if (primary > 0 || !ROTATION_PURPOSES[purpose]) return primary;
+    return scoreOf(x.o, purpose === "date" ? "casual" : "date", band);
+  }
+
+  function rotatedAwayFrom(x, previous) {
+    if (!previous) return false;
+    return outerOf(x.o) !== previous.outer && bottomOf(x.o) !== previous.bottom;
+  }
+
+  function samePreparedItems(a, b) {
+    return sameItems(a.o, b.o);
+  }
+
+  function isBlackDown(o) { return outerOf(o) === "outer06"; }
+
+  function layerTip(x) {
+    if (!x) return "";
+    if (x.added.length) {
+      return "保暖补层：已加穿薄保暖内衣，外套内共 " + x.innerCount + " 层、上身合计 " + x.totalUpper + " 件。";
+    }
+    if (x.innerCount >= 3) {
+      return "保暖层次：外套内共 " + x.innerCount + " 层、上身合计 " + x.totalUpper + " 件；进室内可先脱开衫或敞开外层。";
+    }
+    return "";
+  }
+
+  function chooseAdditional(chosen, pool, previous, expectedWeather, enforcePrevious) {
+    var list = pool.filter(function (x) {
+      return !chosen.some(function (picked) { return samePreparedItems(x, picked); });
+    });
+    if (!list.length) return null;
+    var uniquePairs = list.filter(function (x) {
+      return !chosen.some(function (picked) {
+        return outerOf(x.o) === outerOf(picked.o) && bottomOf(x.o) === bottomOf(picked.o);
+      });
+    });
+    if (uniquePairs.length) list = uniquePairs;
+    // 已经有一套黑羽绒时，其余两套优先换成其它外套。
+    if (chosen.some(function (x) { return isBlackDown(x.o); })) {
+      var nonDown = list.filter(function (x) { return !isBlackDown(x.o); });
+      if (nonDown.length) list = nonDown;
+    }
+    var exact = list.filter(function (x) { return x.o.weather === expectedWeather; });
+    if (exact.length) list = exact;
+    if (previous) {
+      var notPreviousPair = list.filter(function (x) {
+        return !(outerOf(x.o) === previous.outer && bottomOf(x.o) === previous.bottom);
+      });
+      if (notPreviousPair.length) list = notPreviousPair;
+      if (enforcePrevious) {
+        var strictExact = list.filter(function (x) { return rotatedAwayFrom(x, previous) && x.o.weather === expectedWeather; });
+        var strictAny = list.filter(function (x) { return rotatedAwayFrom(x, previous); });
+        if (strictExact.length) list = strictExact;
+        else if (strictAny.length) list = strictAny;
+      }
+    }
+    function diversityRank(x) {
+      var outerUses = chosen.filter(function (picked) { return outerOf(picked.o) === outerOf(x.o); }).length;
+      var bottomUses = chosen.filter(function (picked) { return bottomOf(picked.o) === bottomOf(x.o); }).length;
+      var fresh = (outerUses ? 0 : 2) + (bottomUses ? 0 : 1);
+      return [-fresh, outerUses, bottomUses, -x.score, x.order];
+    }
+    list.sort(function (a, b) {
+      var ra = diversityRank(a), rb = diversityRank(b);
+      for (var i = 0; i < ra.length; i++) if (ra[i] !== rb[i]) return ra[i] - rb[i];
+      return 0;
+    });
+    return list[0] || null;
+  }
 
   function expand(o, data) {
     var byId = {};
@@ -193,45 +316,116 @@
     var band = bandFromTemp(w.tMin);
     var rain = !!w.rain;
 
-    // 1) 候选池：天气 × 档位 × 有效模板
-    var pool = data.outfits.filter(function (o) {
-      return o.weather === (rain ? "rain" : "dry") && o.bands.indexOf(band) >= 0 && isOutfitValid(o, data);
-    });
-    var scored = pool.map(function (o) { return { o: o, score: scoreOf(o, purpose, band) }; })
-                      .filter(function (x) { return x.score > 0; })
-                      .sort(function (a, b) { return b.score - a.score || data.outfits.indexOf(a.o) - data.outfits.indexOf(b.o); });
+    // 1) 候选池：天气 × 档位 × 有效模板 × 保暖层数
+    var expectedWeather = rain ? "rain" : "dry";
+    var ordered = function (a, b) {
+      return Number(b.primaryPurpose) - Number(a.primaryPurpose) || b.score - a.score || a.order - b.order;
+    };
+    var withScores = function (o) {
+      var x = prepareCandidate(o, data, band, purpose);
+      x.primaryPurpose = scoreOf(o, purpose, band) > 0;
+      x.score = candidateScore(x, purpose, band);
+      return x;
+    };
+    var bandPool = data.outfits.filter(function (o) {
+      return o.bands.indexOf(band) >= 0 && isOutfitValid(o, data);
+    }).map(withScores).filter(function (x) { return x.score > 0; });
+    var richBandPool = bandPool.filter(function (x) { return !x.short; }).sort(ordered);
+    var rotationPool = richBandPool.length ? richBandPool : bandPool.slice().sort(ordered);
+    var exactPool = rotationPool.filter(function (x) { return x.o.weather === expectedWeather; });
+    var allExact = data.outfits.filter(function (o) {
+      return o.weather === expectedWeather && o.bands.indexOf(band) >= 0 && isOutfitValid(o, data);
+    }).map(withScores);
+    var scored = exactPool.slice();
+    var previous = opts.previous && opts.previous.outer && opts.previous.bottom ? opts.previous : null;
+    var rotationMeta = { previous: previous, applied: false, fallbackWeather: false, limited: false, locked: false };
 
-    var mainEntry = null, altEntry = null;
+    var mainEntry = null, altEntry = null, thirdEntry = null;
     if (purpose === "formal" && rain) {
       mainEntry = scored.find(function (x) { return x.o.purposes && x.o.purposes.formal; }) || scored[0] || null;
-      var others = pool.filter(function (o) { return !(o.purposes && o.purposes.formal) && (!mainEntry || !sameItems(o, mainEntry.o)); })
-                       .map(function (o) { return { o: o, score: scoreOf(o, "commute", band) || 1 }; })
-                       .sort(function (a, b) { return b.score - a.score || data.outfits.indexOf(a.o) - data.outfits.indexOf(b.o); });
+      var others = allExact.filter(function (x) {
+        return !(x.o.purposes && x.o.purposes.formal) && (!mainEntry || !samePreparedItems(x, mainEntry));
+      }).map(function (x) {
+        return Object.assign({}, x, { score: scoreOf(x.o, "commute", band) || 1 });
+      }).sort(ordered);
       altEntry = others[0] || null;
+    } else if (ROTATION_PURPOSES[purpose]) {
+      if (opts.lockedId) {
+        mainEntry = exactPool.find(function (x) { return x.o.id === opts.lockedId; });
+        if (mainEntry) rotationMeta.locked = true;
+      }
+      if (!mainEntry && previous) {
+        var strictExact = exactPool.filter(function (x) { return rotatedAwayFrom(x, previous); });
+        var strictAny = rotationPool.filter(function (x) { return rotatedAwayFrom(x, previous); });
+        if (strictExact.length) {
+          mainEntry = strictExact[0];
+        } else if (strictAny.length) {
+          mainEntry = strictAny[0];
+          rotationMeta.fallbackWeather = mainEntry.o.weather !== expectedWeather;
+        } else {
+          var outerChanged = exactPool.find(function (x) { return outerOf(x.o) !== previous.outer; });
+          var bottomChanged = exactPool.find(function (x) { return bottomOf(x.o) !== previous.bottom; });
+          mainEntry = outerChanged || bottomChanged || null;
+          rotationMeta.limited = !!mainEntry;
+        }
+      }
+      if (!mainEntry) mainEntry = scored[0] || rotationPool[0] || null;
+      if (mainEntry && previous) rotationMeta.applied = rotatedAwayFrom(mainEntry, previous);
+
+      var pickedEntries = mainEntry ? [mainEntry] : [];
+      altEntry = chooseAdditional(pickedEntries, rotationPool, previous, expectedWeather, !!previous);
+      if (altEntry) pickedEntries.push(altEntry);
+      thirdEntry = chooseAdditional(pickedEntries, rotationPool, previous, expectedWeather, false);
     } else if (scored.length) {
       mainEntry = scored[0];
-      var rest = scored.filter(function (x) { return !sameItems(x.o, mainEntry.o); });
-      altEntry = rest[0] || null;
+      altEntry = scored.find(function (x) { return !samePreparedItems(x, mainEntry); }) || null;
     }
 
-    // 2) 兜底：该档位无模板 → 取同天气下该目的最高分模板（并提示）
+    // 2) 兜底：该档位无专属模板 → 取同天气下最接近的模板（并提示）
     var fallbackNote = "";
     if (!mainEntry) {
       var any = data.outfits.filter(function (o) {
-        return o.weather === (rain ? "rain" : "dry") && isOutfitValid(o, data) && scoreOf(o, purpose, band) > 0;
-      }).sort(function (a, b) { return scoreOf(b, purpose, band) - scoreOf(a, purpose, band); });
+        return o.weather === expectedWeather && isOutfitValid(o, data) && scoreOf(o, purpose, band) > 0;
+      }).map(withScores).sort(ordered);
       if (!any.length) {
-        any = data.outfits.filter(function (o) { return o.weather === (rain ? "rain" : "dry") && isOutfitValid(o, data); });
+        any = data.outfits.filter(function (o) { return o.weather === expectedWeather && isOutfitValid(o, data); })
+          .map(withScores).sort(ordered);
       }
       if (!any.length) return { error: "no_outfit", weatherSummary: w };
-      mainEntry = { o: any[0], score: 10 };
-      var rest2 = any.slice(1).filter(function (o) { return !sameItems(o, any[0]); });
-      altEntry = rest2.length ? { o: rest2[0], score: 9 } : null;
+      mainEntry = any[0];
+      altEntry = any.slice(1).find(function (x) { return !samePreparedItems(x, mainEntry); }) || null;
       fallbackNote = "当前条件没有专属模板，已按最接近的搭配参考。";
     }
+    if (ROTATION_PURPOSES[purpose] && mainEntry) {
+      var filled = [mainEntry];
+      if (altEntry) filled.push(altEntry);
+      if (!altEntry) altEntry = chooseAdditional(filled, rotationPool, previous, expectedWeather, !!previous);
+      if (altEntry && filled.indexOf(altEntry) < 0) filled.push(altEntry);
+      if (!thirdEntry) thirdEntry = chooseAdditional(filled, rotationPool, previous, expectedWeather, false);
+    }
 
-    var main = expand(mainEntry.o, data);
-    var alt = altEntry ? expand(altEntry.o, data) : null;
+    function decorate(x) {
+      if (!x) return null;
+      var out = expand(x.o, data);
+      var tip = layerTip(x);
+      if (tip) out.tips.push(tip);
+      if (ROTATION_PURPOSES[purpose] && outerOf(x.o) === "outer03" && (band === "K" || band === "F")) {
+        out.tips.push(band === "F"
+          ? "非羽绒轮换备选：渔夫大衣防风较弱，0°C 以下只适合短时户外；风大或久待优先羽绒备选。"
+          : "渔夫大衣防风较弱；风大或久待优先羽绒备选，围巾尽量贴紧领口。");
+      }
+      if (ROTATION_PURPOSES[purpose] && x.o.weather !== expectedWeather) {
+        out.tips.push(expectedWeather === "rain"
+          ? "今天有雨，这套为轮换用了非雨天专属外层：务必带伞/打车，久户外或大雨时选回雨天方案。"
+          : "这套是雨天防风外壳，今天无雨时可作为防风外层，无需因这套特意带伞。");
+      }
+      out.layerPlan = { inner: x.innerCount, totalUpper: x.totalUpper, minimumInner: x.minimumInner, added: x.added.slice() };
+      return out;
+    }
+
+    var main = decorate(mainEntry);
+    var alt = decorate(altEntry);
+    var third = decorate(thirdEntry);
     var mainItems = mainEntry.o.items;
 
     /* ---------- 理由 ---------- */
@@ -251,6 +445,16 @@
     if (w.manual) reasons.push("天气为手动输入，请核对后再参考");
     else if (w.cached) reasons.push("天气为上次缓存（" + (w.fetchedAt || "时间未知") + "），请核对当前天气");
     if (fallbackNote) reasons.push(fallbackNote);
+    if (mainEntry.added.length) {
+      reasons.push("保暖补层：这套原先偏薄，已自动加穿薄保暖内衣；当前外套内 " + mainEntry.innerCount + " 层、上身合计 " + mainEntry.totalUpper + " 件");
+    } else if (ROTATION_PURPOSES[purpose] && mainEntry.innerCount >= 3) {
+      reasons.push("保暖层次：最冷时段按外套内 3 层配置（打底 + 中层 + 羊毛衫/开衫），当前上身合计 " + mainEntry.totalUpper + " 件");
+    }
+    if (rotationMeta.locked) {
+      reasons.push("本次沿用今天已经确定并记录的主方案；实际改穿另一套时，点卡片底部按钮更新记录");
+    } else if (rotationMeta.previous && rotationMeta.applied) {
+      reasons.push("轮换：上次记录的是「" + (rotationMeta.previous.name || "上一次出门") + "」；这次主推已同时更换外套和下装");
+    }
 
     /* ---------- 今天别穿 / 注意 ---------- */
     var warnings = [];
@@ -269,6 +473,10 @@
     if (band === "W") warnings.push("10°C 以上：不穿加绒鞋04、不穿羽绒服。");
     if (span >= 5) warnings.push("温差 " + fmtTemp(span) + "°C：中午热了可敞开外层/脱中层。");
     if (w.tMin >= 18) warnings.push("超出冬季方案温度上限（18°C）：尽量减层。");
+    if (rotationMeta.limited) warnings.push("衣柜里暂时没有同时更换外套和下装的整套方案，已优先更换其中一件；请按卡片提示补充一件外层。");
+    if (rotationMeta.fallbackWeather) warnings.push(expectedWeather === "rain"
+      ? "这次为了轮换外套，没有使用今日降水专属外层：带伞/打车，长时间户外请改穿备选。"
+      : "这次为增加变化采用了雨天防风外壳；今天无雨，可把它当防风外层，无需因这套特意带伞。");
     if (w.manual) warnings.push("当前天气为手动输入（" + (w.source || "手动输入") + "），请核对。");
     else if (w.cached) warnings.push("当前天气为缓存（" + (w.fetchedAt || "时间未知") + "），请核对。");
 
@@ -301,9 +509,11 @@
       weatherText: weatherText(weatherSummary),
       main: main,
       alt: alt,
+      third: third,
       reasons: reasons,
       warnings: warnings,
-      checklist: check
+      checklist: check,
+      rotation: rotationMeta
     };
   }
 
@@ -313,6 +523,7 @@
     computeWindowStats: computeWindowStats,
     isOutfitValid: isOutfitValid,
     scoreOf: scoreOf, expand: expand,
+    outerOf: outerOf, bottomOf: bottomOf, minInnerLayers: minInnerLayers,
     weatherText: weatherText, recommend: recommend,
     weekdayOf: weekdayOf, monthDay: monthDay, fmtTemp: fmtTemp, parseMin: parseMin
   };
