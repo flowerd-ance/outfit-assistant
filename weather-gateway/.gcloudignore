@@ -1,0 +1,12 @@
+.gcloudignore
+.git
+.gitignore
+.dev.vars
+.wrangler
+node_modules
+test.mjs
+README.md
+worker.mjs
+wrangler.toml
+wrangler.toml.example
+qweather-public-key.pem

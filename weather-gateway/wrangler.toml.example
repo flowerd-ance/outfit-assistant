@@ -1,0 +1,14 @@
+name = "outfit-weather-gateway"
+main = "worker.mjs"
+compatibility_date = "2026-12-26"
+
+[vars]
+ALLOWED_ORIGINS = "https://你的用户名.github.io,http://127.0.0.1:8080"
+PROVIDER_TIMEOUT_MS = "4000"
+
+# QWeather 的 5 个值通过 `wrangler secret put` 配置，不要写入本文件：
+# QWEATHER_API_HOST
+# QWEATHER_KEY_ID
+# QWEATHER_DEVELOPER_ID
+# QWEATHER_PROJECT_ID
+# QWEATHER_PRIVATE_KEY

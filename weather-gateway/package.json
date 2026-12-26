@@ -1,0 +1,14 @@
+{
+  "name": "outfit-weather-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "穿搭助手天气网关：和风天气主通道、Open-Meteo 回退",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,5 @@
+.dev.vars
+.qweather-public-key.pem
+qweather-public-key.pem
+.wrangler/
+node_modules/

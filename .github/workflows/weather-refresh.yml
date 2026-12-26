@@ -1,0 +1,51 @@
+name: Refresh weather snapshot
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 * * * *"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/weather-refresh.yml"
+      - "weather-gateway/core.mjs"
+      - "weather-gateway/build-static.mjs"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: weather-snapshot
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Build normalized weather snapshot
+        env:
+          QWEATHER_API_HOST: ${{ secrets.QWEATHER_API_HOST }}
+          QWEATHER_KEY_ID: ${{ secrets.QWEATHER_KEY_ID }}
+          QWEATHER_DEVELOPER_ID: ${{ secrets.QWEATHER_DEVELOPER_ID }}
+          QWEATHER_PROJECT_ID: ${{ secrets.QWEATHER_PROJECT_ID }}
+          QWEATHER_PRIVATE_KEY: ${{ secrets.QWEATHER_PRIVATE_KEY }}
+        run: node weather-gateway/build-static.mjs > weather.json.tmp
+
+      - name: Commit changed snapshot
+        run: |
+          mv weather.json.tmp weather.json
+          if git diff --quiet -- weather.json; then
+            echo "Weather snapshot unchanged"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add weather.json
+          git commit -m "Refresh weather snapshot"
+          git push

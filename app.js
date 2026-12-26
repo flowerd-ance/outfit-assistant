@@ -1,0 +1,646 @@
+/* ============================================================
+ * 穿搭助手 · app.js（界面 + 天气请求 + 推荐调用）
+ * 依赖：data.js（DATA）、engine.js（OutfitEngine）
+ * ============================================================ */
+(function () {
+  "use strict";
+  var DATA = window.DATA, E = window.OutfitEngine;
+  var $ = function (id) { return document.getElementById(id); };
+  var RAW_KEY = "outfit_raw_v1";
+  var weatherReqId = 0, weatherCtrl = null;
+
+  if (!DATA || !E) {
+    document.body.innerHTML = "<p style='padding:24px'>数据或引擎加载失败，请刷新。</p>";
+    return;
+  }
+
+  var state = {
+    purpose: "commute",
+    date: todayCN(),
+    depart: "08:30",
+    ret: "18:00",
+    raw: null,             // { hourly, fetchedAt, fetchedAtMs }
+    cached: false,         // 是否使用缓存
+    fetchError: "",
+    manual: null,          // { tMin, tMax, condition, rain, storm, fetchedAt }
+    weather: null,         // 当前时间窗的天气对象（给 engine）
+    weatherMsg: "",
+    result: null,
+    closetCat: "全部"
+  };
+
+  /* ---------------- 小工具 ---------------- */
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c];
+    });
+  }
+  function todayCN() {
+    try {
+      return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    } catch (e) {
+      var d = new Date(); return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+    }
+  }
+  function hhmmNow() {
+    try {
+      var parts = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", hour12: false, hour: "2-digit", minute: "2-digit" }).formatToParts(new Date());
+      var h = "00", m = "00";
+      parts.forEach(function (p) { if (p.type === "hour") h = p.value; if (p.type === "minute") m = p.value; });
+      return pad2(parseInt(h, 10) % 24) + ":" + pad2(m);
+    } catch (e) { var d = new Date(); return pad2(d.getHours()) + ":" + pad2(d.getMinutes()); }
+  }
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+  function fetchedAtLabel(ms, fallback) {
+    if (!Number.isFinite(ms)) return fallback || "";
+    try {
+      var d = new Date(ms);
+      var parts = new Intl.DateTimeFormat("zh-CN", {
+        timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", hour12: false
+      }).formatToParts(d);
+      var v = {};
+      parts.forEach(function (p) { v[p.type] = p.value; });
+      return v.month + "-" + v.day + " " + pad2(parseInt(v.hour, 10) % 24) + ":" + v.minute;
+    } catch (e) {
+      return fallback || "";
+    }
+  }
+  function addDays(dateStr, n) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+    if (!m) return dateStr;
+    var d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + n));
+    return d.getUTCFullYear() + "-" + pad2(d.getUTCMonth() + 1) + "-" + pad2(d.getUTCDate());
+  }
+  function weatherIcon(cond, rain) {
+    if (rain || /雨/.test(cond)) return "🌧️";
+    if (/雪/.test(cond)) return "❄️";
+    if (/阴|雾/.test(cond)) return "☁️";
+    if (/多云/.test(cond)) return "⛅";
+    if (/少云/.test(cond)) return "🌤️";
+    return "☀️";
+  }
+  function loadRawCache() {
+    try {
+      var s = localStorage.getItem(RAW_KEY);
+      if (!s) return null;
+      var o = JSON.parse(s);
+      if (!o || !o.hourly || !o.hourly.time) return null;
+      return o;
+    } catch (e) { return null; }
+  }
+
+  /* ---------------- 天气 ---------------- */
+  function directWeatherUrl() {
+    return "https://api.open-meteo.com/v1/forecast?latitude=" + encodeURIComponent(DATA.meta.lat) +
+      "&longitude=" + encodeURIComponent(DATA.meta.lon) +
+      "&hourly=temperature_2m,precipitation_probability,precipitation,weather_code&timezone=" +
+      encodeURIComponent(DATA.meta.timezone) + "&forecast_days=4";
+  }
+
+  function gatewayWeatherUrl() {
+    var base = String(DATA.meta.weatherGatewayUrl || "").trim();
+    if (!base) return "";
+    var query = "lat=" + encodeURIComponent(DATA.meta.lat) + "&lon=" + encodeURIComponent(DATA.meta.lon) +
+      "&date=" + encodeURIComponent(state.date) + "&depart=" + encodeURIComponent(state.depart) +
+      "&return=" + encodeURIComponent(state.ret);
+    return base + (base.indexOf("?") >= 0 ? "&" : "?") + query;
+  }
+
+  function weatherSources() {
+    var sources = [];
+    var gateway = gatewayWeatherUrl();
+    if (gateway) {
+      sources.push({
+        kind: "gateway", label: "天气网关", url: gateway,
+        timeout: Number(DATA.meta.weatherGatewayTimeoutMs) || 5000
+      });
+    }
+    sources.push({ kind: "open-meteo", label: "Open-Meteo", url: directWeatherUrl(), timeout: 8000 });
+    return sources;
+  }
+
+  function saveWeatherPayload(json, source) {
+    if (!json || !json.hourly || !Array.isArray(json.hourly.time) || !json.hourly.time.length) {
+      throw new Error("数据格式错误");
+    }
+    var fetchedAtMs = Number(json.fetchedAtMs);
+    if (!Number.isFinite(fetchedAtMs)) fetchedAtMs = Date.now();
+    var sourceLabel = json.sourceLabel || (source.kind === "gateway" ? "天气网关" : "Open-Meteo");
+    state.raw = {
+      hourly: json.hourly,
+      fetchedAt: fetchedAtLabel(fetchedAtMs, hhmmNow()),
+      fetchedAtMs: fetchedAtMs,
+      source: json.source || (source.kind === "gateway" ? "gateway" : "open-meteo"),
+      sourceLabel: sourceLabel,
+      sourceUrl: json.attribution || (source.kind === "open-meteo" ? "https://open-meteo.com/" : "")
+    };
+    state.cached = !!json.cached;
+    state.fetchError = "";
+    try { localStorage.setItem(RAW_KEY, JSON.stringify(state.raw)); } catch (e) {}
+  }
+
+  function fetchWeather(showLoading) {
+    if (showLoading) $("weatherCard").innerHTML = '<div class="weather-loading">正在获取杭州天气…</div>';
+    if (weatherCtrl) weatherCtrl.abort();
+    var reqId = ++weatherReqId;
+    var sources = weatherSources();
+    var errors = [];
+
+    function useLocalCache() {
+      if (!state.raw) {
+        var cached = loadRawCache();
+        if (cached) { state.raw = cached; state.cached = true; }
+      } else {
+        state.cached = true;
+      }
+      state.fetchError = errors.join("；");
+      updateWeather();
+      return false;
+    }
+
+    function trySource(index) {
+      if (reqId !== weatherReqId) return Promise.resolve("stale");
+      if (index >= sources.length) return Promise.resolve(useLocalCache());
+      var source = sources[index];
+      var ctrl = new AbortController();
+      weatherCtrl = ctrl;
+      var timer = setTimeout(function () { ctrl.abort(); }, source.timeout);
+      return fetch(source.url, { signal: ctrl.signal, cache: "no-store" })
+        .then(function (res) {
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          return res.json();
+        })
+        .then(function (json) {
+          clearTimeout(timer);
+          if (reqId !== weatherReqId) return "stale";
+          saveWeatherPayload(json, source);
+          weatherCtrl = null;
+          if (!state.manual) updateWeather();
+          return true;
+        })
+        .catch(function (err) {
+          clearTimeout(timer);
+          if (reqId !== weatherReqId) return "stale";
+          weatherCtrl = null;
+          var reason = (err && err.name === "AbortError") ? "请求超时" :
+            (err && err.message ? err.message : "网络错误");
+          errors.push(source.label + " " + reason);
+          return trySource(index + 1);
+        });
+    }
+
+    return trySource(0);
+  }
+
+  function computeWeather() {
+    state.weather = null;
+    state.weatherMsg = "";
+    if (state.manual) {
+      var m = state.manual;
+      state.weather = {
+        city: "杭州", date: state.date, weekday: E.weekdayOf(state.date), condition: m.condition,
+        tMin: m.tMin, tMax: m.tMax, tDeparture: m.tMin, tReturn: m.tMax,
+        rain: m.rain, storm: m.storm, precipProb: m.rain ? (m.storm ? 90 : 60) : 0,
+        source: "手动输入", fetchedAt: m.fetchedAt, manual: true, cached: false,
+        departTime: state.depart, returnTime: state.ret
+      };
+      return;
+    }
+    if (!state.raw) { state.weatherMsg = "天气获取失败" + (state.fetchError ? "（" + state.fetchError + "）" : "") + "：点「重试」或「手动改天气」。"; return; }
+    var stats = E.computeWindowStats(state.raw.hourly, state.date + "T" + state.depart, state.date + "T" + state.ret);
+    if (!stats) { state.weatherMsg = "所选日期超出预报范围（今天起 3 天），可点「手动改天气」输入。"; return; }
+    state.weather = {
+      city: "杭州", date: state.date, weekday: E.weekdayOf(state.date), condition: stats.condition,
+      tMin: stats.tMin, tMax: stats.tMax, tDeparture: stats.tDeparture, tReturn: stats.tReturn,
+      rain: stats.rain, storm: stats.storm, precipProb: stats.precipProb,
+      source: state.cached ? "上次缓存 · " + (state.raw.sourceLabel || "Open-Meteo") : (state.raw.sourceLabel || "Open-Meteo"),
+      sourceUrl: state.raw.sourceUrl || "", fetchedAt: fetchedAtLabel(state.raw.fetchedAtMs, state.raw.fetchedAt),
+      manual: false, cached: !!state.cached, departTime: state.depart, returnTime: state.ret
+    };
+  }
+
+  function renderWeatherCard() {
+    var card = $("weatherCard");
+    var w = state.weather;
+    if (w) {
+      var badgeCls = w.manual ? " manual" : (w.cached ? " cached" : "");
+      var sourceHtml = esc(w.source);
+      if (w.sourceUrl) {
+        sourceHtml = '<a class="source-link" href="' + esc(w.sourceUrl) + '" target="_blank" rel="noopener">' + sourceHtml + "</a>";
+      }
+      card.innerHTML =
+        '<div class="w-head">' +
+          '<div class="w-icon">' + weatherIcon(w.condition, w.rain) + "</div>" +
+          '<div class="w-main">' +
+            '<div class="w-city">杭州 · 今日天气（' + esc(E.monthDay(w.date) + " " + w.weekday) + "）</div>" +
+            '<div class="w-cond-temp">' + esc(w.condition) + " · 出门 " + esc(w.departTime) + ' <span class="temp">' + esc(E.fmtTemp(w.tDeparture)) + "°C</span> → 回来 " + esc(w.returnTime) + ' <span class="temp">' + esc(E.fmtTemp(w.tReturn)) + "°C</span></div>" +
+            '<div class="w-detail">期间 ' + esc(E.fmtTemp(w.tMin)) + "~" + esc(E.fmtTemp(w.tMax)) + "°C · 降水概率 " + Math.round(w.precipProb || 0) + "%" + (w.storm ? " · 有暴雨/大雨" : "") + "</div>" +
+            '<div class="w-meta"><span class="w-badge' + badgeCls + '">' + sourceHtml + '</span><span>' + esc(w.fetchedAt || "") + ' 获取</span><span>· 供核对</span></div>' +
+          "</div>" +
+        "</div>" +
+        '<div class="w-actions"><button type="button" data-wact="refresh">刷新天气</button><button type="button" data-wact="manual">天气不对？改天气</button></div>';
+    } else {
+      card.innerHTML =
+        '<div class="w-error">' + esc(state.weatherMsg || "天气获取失败：点「重试」或「手动改天气」。") + "</div>" +
+        '<div class="w-actions"><button type="button" data-wact="refresh">重试</button><button type="button" data-wact="manual">手动改天气</button></div>';
+    }
+  }
+
+  function bindWeatherCard() {
+    var card = $("weatherCard");
+    card.querySelectorAll("[data-wact]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var act = btn.getAttribute("data-wact");
+        if (act === "refresh") {
+          state.manual = null;
+          fetchWeather(true).then(function () { if (state.result) runRecommend(false); });
+        } else if (act === "manual") openManual();
+      });
+    });
+  }
+
+  function updateWeather() {
+    computeWeather();
+    renderWeatherCard();
+    bindWeatherCard();
+    if (state.weather && state.result) {
+      runRecommend(false);
+    } else if (!state.weather) {
+      state.result = null;
+      $("result").innerHTML = "";
+    }
+  }
+
+  /* ---------------- 推荐与渲染 ---------------- */
+  function runRecommend(scroll) {
+    computeWeather();
+    renderWeatherCard();
+    bindWeatherCard();
+    if (!state.weather) {
+      state.result = null;
+      $("result").innerHTML = '<div class="card empty-box">' + esc(state.weatherMsg || "还没拿到天气：请先刷新天气或手动改天气。") + "</div>";
+      return;
+    }
+    var r = E.recommend({ purpose: state.purpose, weather: state.weather });
+    state.result = r;
+    renderResult(r);
+    if (scroll) {
+      setTimeout(function () { var el = $("result"); if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 60);
+    }
+  }
+
+  function phChar(it) {
+    if (it.id === "acc05") return "手";
+    if (it.id === "acc06") return "袜";
+    if (it.category === "打底") return "打";
+    return "衣";
+  }
+
+  function rowHtml(it, compact) {
+    var display = ((it.code ? it.code + " " : "") + it.name).trim();
+    var thumb = it.img
+      ? '<img src="' + esc(it.img) + '" alt="" loading="lazy">'
+      : '<span class="ph">' + esc(it.ph || phChar(it)) + "</span>";
+    return (
+      '<button type="button" class="item-row" data-item="' + esc(it.id) + '">' +
+        '<div class="thumb' + (it.combo ? " combo" : "") + '">' + thumb + "</div>" +
+        '<div class="item-txt">' +
+          '<div class="layer">' + esc(it.layer) + "</div>" +
+          '<div class="item-name">' + esc(display) + "</div>" +
+          (it.note ? '<div class="item-note">' + esc(it.note) + "</div>" : "") +
+        "</div>" +
+      "</button>"
+    );
+  }
+
+  function renderItemRows(items) {
+    var html = "", baseDone = false;
+    var baseItems = items.filter(function (i) { return i.category === "打底"; });
+    items.forEach(function (it) {
+      if (it.category === "打底") {
+        if (baseDone) return;
+        baseDone = true;
+        var title;
+        if (baseItems.length >= 2) {
+          var a = baseItems[0], b = baseItems[1];
+          title = a.code + " " + a.name.replace(/（.*?）/g, "") + " + " + b.code + " " + b.name.replace(/（.*?）/g, "");
+        } else {
+          title = it.code + " " + it.name.replace(/（.*?）/g, "");
+        }
+        html += rowHtml({ id: "base01", code: "", name: title, layer: "打底", img: null, ph: "打", category: "打底",
+          note: "两套轮换（打底01/02 或 03/04）；贴身不紧、领口不外露", combo: true });
+        return;
+      }
+      html += rowHtml(it);
+    });
+    return html;
+  }
+
+  function listHtml(arr, cls) {
+    if (!arr || !arr.length) return "";
+    return '<ul class="' + cls + '">' + arr.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>";
+  }
+
+  function renderResult(r) {
+    if (!r || r.error) {
+      $("result").innerHTML = '<div class="card empty-box">没有找到匹配模板，请检查数据。</div>';
+      return;
+    }
+    var w = r.weatherSummary;
+    var icon = weatherIcon(w.condition, w.rain);
+    var html = "";
+    html += '<div class="answer-weather">' +
+      '<div class="aw-title">' + icon + " 今日天气（杭州 " + esc(E.monthDay(w.date) + " " + w.weekday) + "）</div>" +
+      "<div>" + esc(r.weatherText) + "</div>" +
+      '<div class="aw-actions"><button type="button" class="link-btn" data-action="manual">天气有误？手动改天气</button></div>' +
+      "</div>";
+
+    /* 主推 */
+    html += '<section class="card main-card">' +
+      '<div class="eyebrow">主推方案 · ' + esc(r.bandLabel) + "</div>" +
+      '<h2 class="outfit-title">' + esc(r.main.name) + "</h2>" +
+      '<div class="items-list">' + renderItemRows(r.main.items) + "</div>" +
+      (r.main.tips && r.main.tips.length ? '<div class="tips-line">💡 ' + esc(r.main.tips.join("；")) + "</div>" : "") +
+      '<div class="block"><h3>为什么这么搭</h3>' + listHtml(r.reasons, "reason-list") + "</div>" +
+      '<div class="block warn-box"><h3>今天别穿 / 注意</h3>' + listHtml(r.warnings, "warn-list") + "</div>" +
+      (r.checklist && r.checklist.length
+        ? '<div class="block"><h3>出门检查</h3><div class="check-list">' + r.checklist.map(function (c) { return '<span class="check-chip">✓ ' + esc(c) + "</span>"; }).join("") + "</div></div>"
+        : "") +
+      "</section>";
+
+    /* 备选 */
+    html += '<section class="card alt-card">' +
+      '<div class="eyebrow">备选方案（1 套）</div>' +
+      '<h2 class="outfit-title">' + esc(r.alt ? r.alt.name : "暂无备选") + "</h2>" +
+      (r.alt
+        ? '<div class="items-list">' + renderItemRows(r.alt.items) + "</div>" +
+          (r.alt.tips && r.alt.tips.length ? '<div class="tips-line">💡 ' + esc(r.alt.tips.join("；")) + "</div>" : "")
+        : "") +
+      "</section>";
+
+    var box = $("result");
+    box.innerHTML = html;
+    box.querySelectorAll("[data-item]").forEach(function (el) {
+      el.addEventListener("click", function () { openItem(el.getAttribute("data-item")); });
+    });
+    var mbtn = box.querySelector('[data-action="manual"]');
+    if (mbtn) mbtn.addEventListener("click", openManual);
+  }
+
+  /* ---------------- 单品详情 ---------------- */
+  function openItem(id) {
+    var it = DATA.items.find(function (x) { return x.id === id; });
+    if (!it) return;
+    var statusLabel = it.status === "pending" ? "待买 · 不推荐" :
+      (it.status === "retired" ? "已闲置 · 不推荐" : (it.status === "original" ? "原有" : "已买"));
+    var statusCls = it.status === "pending" ? " pending" :
+      (it.status === "retired" ? " retired" : (it.status === "original" ? " original" : ""));
+    var img = it.img
+      ? '<img src="' + esc(it.img) + '" alt="">'
+      : '<span class="ph">' + esc(it.id === "acc05" ? "手" : it.id === "acc06" ? "袜" : "打") + "</span>";
+    var html = '<div class="sheet-head"><div class="detail-title">' + esc(it.code + " " + it.name) + '</div>' +
+      '<button type="button" class="icon-btn" data-close="item">✕</button></div>' +
+      '<div class="detail-img">' + img + "</div>" +
+      '<div class="detail-meta"><span class="badge' + statusCls + '">' + esc(statusLabel) + "</span><span>" + esc(it.category) + "</span><span>" + esc(it.tempMin) + "–" + esc(it.tempMax) + "°C</span></div>" +
+      '<div class="detail-section"><h4>关键点</h4><p>' + esc(it.summary || "") + "</p></div>" +
+      (it.wear ? '<div class="detail-section"><h4>穿法</h4><p>' + esc(it.wear) + "</p></div>" : "") +
+      (it.avoid && it.avoid.length ? '<div class="detail-section"><h4>搭配限制</h4><ul>' + it.avoid.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul></div>" : "") +
+      (it.feedback ? '<div class="detail-section"><h4>实穿反馈</h4><p>' + esc(it.feedback) + "</p></div>" : "");
+    $("itemSheet").innerHTML = html;
+    $("itemModal").classList.remove("hidden");
+    $("itemModal").querySelectorAll("[data-close]").forEach(function (el) {
+      el.addEventListener("click", closeItemModal);
+    });
+  }
+  function closeItemModal() { $("itemModal").classList.add("hidden"); }
+
+  /* ---------------- 手动天气 ---------------- */
+  function openManual() {
+    var w = state.weather;
+    $("manMin").value = w ? E.fmtTemp(w.tMin) : "";
+    $("manMax").value = w ? E.fmtTemp(w.tMax) : "";
+    $("manCond").value = w ? (w.condition && Array.prototype.some.call($("manCond").options, function (o) { return o.value === w.condition; }) ? w.condition : "晴") : "晴";
+    $("manualModal").classList.remove("hidden");
+  }
+  function closeManual() { $("manualModal").classList.add("hidden"); }
+  function saveManual() {
+    var min = parseFloat($("manMin").value), max = parseFloat($("manMax").value);
+    if (isNaN(min) || isNaN(max)) { alert("请填写最低和最高气温。"); return; }
+    if (min > max) { var t = min; min = max; max = t; }
+    var cond = $("manCond").value;
+    var rain = /雨|雪/.test(cond);
+    var storm = /大雨|雨夹雪|雪/.test(cond);
+    state.manual = { tMin: min, tMax: max, condition: cond, rain: rain, storm: storm, fetchedAt: hhmmNow(), fetchedAtMs: Date.now() };
+    closeManual();
+    runRecommend(true);
+  }
+
+  /* ---------------- 目的 / 时间 ---------------- */
+  function renderPurposeChips() {
+    $("purposeChips").innerHTML = DATA.purposes.map(function (p) {
+      return '<button type="button" class="chip' + (p.id === state.purpose ? " active" : "") + '" data-purpose="' + esc(p.id) + '">' + esc(p.label) + "</button>";
+    }).join("");
+    $("purposeChips").querySelectorAll("[data-purpose]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        state.purpose = btn.getAttribute("data-purpose");
+        renderPurposeChips();
+      });
+    });
+  }
+  function bindPurposeOther() {
+    $("purposeOther").addEventListener("input", function () {
+      var txt = $("purposeOther").value.trim();
+      if (!txt) return;
+      for (var i = 0; i < DATA.purposes.length; i++) {
+        var p = DATA.purposes[i];
+        var hit = (p.keywords || []).some(function (k) { return txt.indexOf(k) >= 0; });
+        if (hit) {
+          if (state.purpose !== p.id) { state.purpose = p.id; renderPurposeChips(); }
+          break;
+        }
+      }
+    });
+  }
+
+  function bindTimeInputs() {
+    var di = $("dateInput"), dep = $("departInput"), ret = $("returnInput");
+    var today = todayCN();
+    di.min = today; di.max = addDays(today, 3); di.value = state.date;
+    dep.value = state.depart; ret.value = state.ret;
+    function onChange() {
+      state.date = di.value || today;
+      state.depart = dep.value || "08:30";
+      state.ret = ret.value || "18:00";
+      updateWeather();
+    }
+    di.addEventListener("change", onChange);
+    dep.addEventListener("change", onChange);
+    ret.addEventListener("change", onChange);
+  }
+
+  /* ---------------- 衣柜 ---------------- */
+  var CLOSET_CATS = ["全部", "外套", "上装", "下装", "打底", "鞋", "配饰"];
+  function itemCounts() {
+    var c = { total: DATA.items.length, owned: 0, pending: 0, retired: 0 };
+    DATA.items.forEach(function (it) {
+      if (it.status === "pending") c.pending++;
+      else if (it.status === "retired") c.retired++;
+      else c.owned++;
+    });
+    return c;
+  }
+  function renderCloset() {
+    $("closetChips").innerHTML = CLOSET_CATS.map(function (c) {
+      return '<button type="button" class="chip' + (c === state.closetCat ? " active" : "") + '" data-ccat="' + esc(c) + '">' + esc(c) + "</button>";
+    }).join("");
+    $("closetChips").querySelectorAll("[data-ccat]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        state.closetCat = btn.getAttribute("data-ccat");
+        renderCloset();
+      });
+    });
+    var items = DATA.items.filter(function (it) { return state.closetCat === "全部" || it.category === state.closetCat; });
+    var counts = itemCounts();
+    $("closetCount").textContent = "共 " + counts.total + " 件 · 在用 " + counts.owned + " · 待买 " + counts.pending +
+      (counts.retired ? " · 已闲置 " + counts.retired : "");
+    $("closetGrid").innerHTML = items.map(function (it) {
+      var thumb = it.img
+        ? '<img src="' + esc(it.img) + '" alt="" loading="lazy">'
+        : '<span class="ph">' + esc(it.id === "acc05" ? "手" : it.id === "acc06" ? "袜" : "打") + "</span>";
+      var badge = it.status === "pending" ? '<span class="badge pending">待买</span>' :
+        (it.status === "retired" ? '<span class="badge retired">已闲置</span>' :
+          (it.status === "original" ? '<span class="badge original">原有</span>' : ""));
+      var muted = it.status === "pending" || it.status === "retired" ? " pending" : "";
+      return '<button type="button" class="closet-card' + muted + '" data-item="' + esc(it.id) + '">' +
+        '<div class="cc-thumb">' + thumb + "</div>" +
+        '<div class="cc-body"><div class="cc-name">' + esc(it.code + " " + it.name) + '</div><div class="cc-meta">' + badge + "<span>" + esc(it.tempMin) + "–" + esc(it.tempMax) + "°C</span></div></div>" +
+        "</button>";
+    }).join("") || '<div class="empty-box">没有分类为「' + esc(state.closetCat) + "」的单品</div>";
+    $("closetGrid").querySelectorAll("[data-item]").forEach(function (el) {
+      el.addEventListener("click", function () { openItem(el.getAttribute("data-item")); });
+    });
+  }
+
+  /* ---------------- Tab / 关于 ---------------- */
+  function bindTabs() {
+    document.querySelectorAll(".tab-btn").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var tab = btn.getAttribute("data-tab");
+        document.querySelectorAll(".tab-btn").forEach(function (b) { b.classList.toggle("active", b === btn); });
+        document.querySelectorAll(".tab").forEach(function (s) { s.classList.toggle("active", s.id === "tab-" + tab); });
+        if (tab === "closet") renderCloset();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    });
+  }
+  function renderAbout() {
+    $("aboutVersion").textContent = DATA.meta.appVersion + " · 数据 " + DATA.meta.version;
+    var counts = itemCounts();
+    $("aboutData").textContent = "冬季衣柜 " + counts.total + " 件（" + counts.owned + " 已买/原有 + " +
+      counts.pending + " 待买" + (counts.retired ? " + " + counts.retired + " 已闲置" : "") +
+      "）；搭配模板 " + DATA.outfits.length + " 套；数据来源：" + DATA.meta.source + "。";
+    $("aboutUpdated").textContent = DATA.meta.updated;
+    var gatewayConfigured = !!String(DATA.meta.weatherGatewayUrl || "").trim();
+    $("aboutWeather").textContent = gatewayConfigured
+      ? "通过穿搭助手天气网关获取：和风天气为主通道；和风失败时改用 Open-Meteo，缺少过去小时时只由 Open-Meteo 补齐。服务端和手机端都会缓存最近一次成功结果，仍失败时可手动输入。实际来源以天气卡为准。"
+      : "当前未配置天气网关，网页直接使用 Open-Meteo。配置网关后将按「和风天气主通道 → Open-Meteo 兜底」运行，缓存和手动输入仍作最后回退。";
+  }
+
+  /* ---------------- Service Worker ---------------- */
+  function registerSW() {
+    if (!("serviceWorker" in navigator)) return;
+    var okProto = location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1";
+    if (!okProto) return;
+    navigator.serviceWorker.register("./sw.js").then(function (reg) {
+      function watch(worker) {
+        if (!worker) return;
+        worker.addEventListener("statechange", function () {
+          if (worker.state === "installed" && navigator.serviceWorker.controller) {
+            $("updateBar").classList.remove("hidden");
+          }
+        });
+      }
+      if (reg.installing) watch(reg.installing);
+      reg.addEventListener("updatefound", function () { watch(reg.installing); });
+      // 回到前台时检查更新
+      document.addEventListener("visibilitychange", function () {
+        if (document.visibilityState === "visible") reg.update().catch(function () {});
+      });
+    }).catch(function (e) { console.warn("SW register failed:", e); });
+
+    var refreshing = false;
+    navigator.serviceWorker.addEventListener("controllerchange", function () {
+      if (refreshing) return; refreshing = true; location.reload();
+    });
+    $("reloadBtn").addEventListener("click", function () {
+      navigator.serviceWorker.getRegistration().then(function (reg) {
+        if (reg && reg.waiting) reg.waiting.postMessage({ type: "SKIP_WAITING" });
+        else location.reload();
+      });
+    });
+  }
+
+  function clearCacheAndReload() {
+    var jobs = [];
+    if ("serviceWorker" in navigator) {
+      jobs.push(navigator.serviceWorker.getRegistrations().then(function (regs) {
+        return Promise.all(regs.map(function (r) { return r.unregister(); }));
+      }).catch(function () {}));
+    }
+    if (window.caches && caches.keys) {
+      jobs.push(caches.keys().then(function (keys) { return Promise.all(keys.map(function (k) { return caches.delete(k); })); }).catch(function () {}));
+    }
+    Promise.all(jobs).then(function () { location.reload(); });
+  }
+
+  /* ---------------- 初始化 ---------------- */
+  function init() {
+    renderPurposeChips();
+    bindPurposeOther();
+    bindTimeInputs();
+    bindTabs();
+    renderAbout();
+    renderCloset();
+
+    // 先在内存里准备缓存天气（若有），随后自动刷新
+    var c = loadRawCache();
+    if (c) { state.raw = c; state.cached = true; }
+
+    $("goBtn").addEventListener("click", function () {
+      if (!state.manual && !state.raw) {
+        $("goBtn").disabled = true;
+        fetchWeather(true).then(function (result) {
+          $("goBtn").disabled = false;
+          if (result !== "stale") runRecommend(true);
+        });
+      } else {
+        // 结果存在时再点也强制重算（时间/目的可能已变）
+        runRecommend(true);
+      }
+    });
+    $("manualBtn").addEventListener("click", openManual);
+    $("refreshWeatherBtn").addEventListener("click", function () {
+      state.manual = null;
+      fetchWeather(true).then(function (result) { if (result !== "stale" && state.result) runRecommend(false); });
+    });
+    $("topRefresh").addEventListener("click", function () {
+      state.manual = null;
+      fetchWeather(true).then(function (result) { if (result !== "stale" && state.result) runRecommend(false); });
+    });
+    $("manCancel").addEventListener("click", closeManual);
+    $("manSave").addEventListener("click", saveManual);
+    $("manualModal").querySelectorAll("[data-close]").forEach(function (el) { el.addEventListener("click", closeManual); });
+    $("itemModal").querySelectorAll("[data-close]").forEach(function (el) { el.addEventListener("click", closeItemModal); });
+    $("checkUpdateBtn").addEventListener("click", clearCacheAndReload);
+
+    registerSW();
+
+    // 自动获取杭州天气（打开即请求）
+    if (c) updateWeather();
+    fetchWeather(!c);
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+})();
