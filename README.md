@@ -26,6 +26,6 @@
 
 ## 数据版本
 - 当前：`meta.version = 2026-12-26`，`appVersion = 冬季 v0.2`
-- 天气：部署网关后在 `meta.weatherGatewayUrl` 填完整地址；主通道和风天气，失败时改用 Open-Meteo，缺少过去小时时只由 Open-Meteo 补齐。地址留空时直接使用 Open-Meteo，便于本地预览。
+- 天气：GitHub Actions 每小时以和风天气为主通道生成同源 `weather.json`，缺少过去小时时由 Open-Meteo 补齐；手机读取快照失败时会直接请求 Open-Meteo。`meta.weatherGatewayUrl` 当前为 `./weather.json`。
 - 失败顺序：网关/Open-Meteo 都失败 → 手机上次成功缓存（标注「上次缓存」）→ 手动改天气（标注「手动输入」）。
 - 不计算骑行风寒（防风被已配置）。
