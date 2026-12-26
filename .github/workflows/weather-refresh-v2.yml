@@ -1,4 +1,4 @@
-name: Refresh weather snapshot
+name: Refresh weather snapshot v2
 
 # 每 10 分钟探测一次，由快照当前小时检查去重；同一小时最多查询和风 1 次。
 
@@ -9,7 +9,7 @@ on:
   push:
     branches: [main]
     paths:
-      - ".github/workflows/weather-refresh.yml"
+      - ".github/workflows/weather-refresh-v2.yml"
       - "weather-gateway/core.mjs"
       - "weather-gateway/build-static.mjs"
 
