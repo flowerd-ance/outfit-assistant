@@ -1,4 +1,4 @@
-# 穿搭助手（冬季 v0.2）· 使用与维护说明
+# 穿搭助手（冬季 v0.3）· 使用与维护说明
 
 ## 文件结构
 | 文件 | 作用 |
@@ -25,7 +25,7 @@
 - **新增照片**：放进 `D:\work\daily use\冬季男士服饰穿搭\`（按 `编号 空格 规范名.png` 命名），告诉我重新生成缩略图并加上 `items[]`。
 
 ## 数据版本
-- 当前：`meta.version = 2026-12-26`，`appVersion = 冬季 v0.2`
+- 当前：`meta.version = 2026-12-26`，`appVersion = 冬季 v0.3`
 - 天气：GitHub Actions 每小时以和风天气为主通道生成同源 `weather.json`，缺少过去小时时由 Open-Meteo 补齐；手机读取快照失败时会直接请求 Open-Meteo。`meta.weatherGatewayUrl` 当前为 `./weather.json`。
 - 失败顺序：网关/Open-Meteo 都失败 → 手机上次成功缓存（标注「上次缓存」）→ 手动改天气（标注「手动输入」）。
 - 不计算骑行风寒（防风被已配置）。

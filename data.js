@@ -11,7 +11,7 @@
   var DATA = {
     meta: {
       version: "2026-12-26",
-      appVersion: "冬季 v0.2",
+      appVersion: "冬季 v0.3",
       season: "winter",
       city: "杭州",
       lat: 30.2741,

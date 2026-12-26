@@ -8,6 +8,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var RAW_KEY = "outfit_raw_v1";
   var weatherReqId = 0, weatherCtrl = null;
+  var installPrompt = null;
 
   if (!DATA || !E) {
     document.body.innerHTML = "<p style='padding:24px'>数据或引擎加载失败，请刷新。</p>";
@@ -436,6 +437,69 @@
     runRecommend(true);
   }
 
+  /* ---------------- 安装到手机 ---------------- */
+  function standaloneMode() {
+    return (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
+  }
+  function setInstallButtons(label, installed) {
+    [$("installTop"), $("installAbout")].forEach(function (btn) {
+      if (!btn) return;
+      btn.textContent = label;
+      btn.disabled = !!installed;
+    });
+  }
+  function closeInstallGuide() { $("installModal").classList.add("hidden"); }
+  function openInstallGuide() {
+    var ua = String(navigator.userAgent || "");
+    var android = /Android/i.test(ua);
+    var ios = /iPhone|iPad|iPod/i.test(ua) && !window.MSStream;
+    var html;
+    if (ios) {
+      html = '<ol><li>用 Safari 打开本页。</li><li>点底部“分享”按钮。</li><li>选择“添加到主屏幕”，再点“添加”。</li></ol>';
+    } else if (android) {
+      html = '<ol><li>确认手机代理已开启，并保持当前页面打开。</li>' +
+        '<li>点浏览器右上角“⋮”菜单。</li>' +
+        '<li>优先找“安装应用”；若没有，找“添加到主屏幕”或“添加到桌面”。</li>' +
+        '<li>部分浏览器把它放在“分享”→“发送到桌面/添加到主屏幕”。</li>' +
+        '<li>确认名称为“穿搭助手”，再点“安装/添加”。</li></ol>';
+    } else {
+      html = '<ol><li>在手机 Chrome 打开当前线上地址。</li><li>点右上角“⋮”，选择“安装应用”或“添加到主屏幕”。</li>' +
+        '<li>若菜单中没有，点“分享”，再从分享页寻找“添加到主屏幕”。</li></ol>';
+    }
+    html += '<p class="install-note">部分国产浏览器只会创建快捷方式，不一定提供独立窗口；若找不到上述入口，可在系统应用商店安装 Chrome 后再打开本页。</p>';
+    $("installGuide").innerHTML = html;
+    $("installModal").classList.remove("hidden");
+  }
+  function requestInstall() {
+    if (standaloneMode()) { setInstallButtons("已安装", true); return; }
+    if (!installPrompt) { openInstallGuide(); return; }
+    var promptEvent = installPrompt;
+    installPrompt = null;
+    promptEvent.prompt();
+    promptEvent.userChoice.then(function (choice) {
+      if (choice && choice.outcome === "accepted") setInstallButtons("已安装", true);
+    }).catch(function () {});
+  }
+  function bindInstall() {
+    var top = $("installTop"), about = $("installAbout");
+    if (top) top.addEventListener("click", requestInstall);
+    if (about) about.addEventListener("click", requestInstall);
+    $("installModal").querySelectorAll("[data-close]").forEach(function (el) {
+      el.addEventListener("click", closeInstallGuide);
+    });
+    window.addEventListener("beforeinstallprompt", function (event) {
+      event.preventDefault();
+      installPrompt = event;
+      setInstallButtons("安装到手机", false);
+    });
+    window.addEventListener("appinstalled", function () {
+      installPrompt = null;
+      setInstallButtons("已安装", true);
+      closeInstallGuide();
+    });
+    if (standaloneMode()) setInstallButtons("已安装", true);
+  }
+
   /* ---------------- 目的 / 时间 ---------------- */
   function renderPurposeChips() {
     $("purposeChips").innerHTML = DATA.purposes.map(function (p) {
@@ -600,6 +664,7 @@
     bindPurposeOther();
     bindTimeInputs();
     bindTabs();
+    bindInstall();
     renderAbout();
     renderCloset();
 

@@ -1,7 +1,7 @@
 /* 穿搭助手 · Service Worker
  * 发布时请把 CACHE_VERSION 的末尾序号 +1（如 -1 → -2），手机下次打开自动更新。
  */
-const CACHE_VERSION = "outfit-winter-2026-12-26-4";
+const CACHE_VERSION = "outfit-winter-2026-12-26-5";
 
 const ASSETS = [
   "./",

@@ -26,7 +26,10 @@
         <span>穿搭助手</span>
         <span class="brand-sub">杭州 · 冬季</span>
       </div>
-      <button type="button" class="icon-btn" id="topRefresh" title="刷新天气">↻</button>
+      <div class="top-actions">
+        <button type="button" class="install-pill" id="installTop">安装到手机</button>
+        <button type="button" class="icon-btn" id="topRefresh" title="刷新天气">↻</button>
+      </div>
     </header>
 
     <main>
@@ -95,7 +98,13 @@
 
           <div class="about-block">
             <h3>隐私</h3>
-            <p>全部规则与衣柜数据都在手机本地运行；除向 Open-Meteo 发送杭州坐标外，不上传任何数据，无账号、无统计。</p>
+            <p>全部规则与衣柜数据都在手机本地运行。天气优先读取 GitHub Pages 上的定时快照；只有快照不可用且直连 Open-Meteo 兜底时，手机才向 Open-Meteo 发送杭州坐标。无账号、无统计。</p>
+          </div>
+
+          <div class="about-block">
+            <h3>安装到手机</h3>
+            <p>安装后可从桌面图标独立打开。浏览器原生安装入口不可用时会给出步骤。</p>
+            <button type="button" class="secondary-btn install-about-btn" id="installAbout">安装到手机</button>
           </div>
 
           <div class="about-block">
@@ -159,6 +168,21 @@
       <div class="modal-actions">
         <button type="button" class="secondary-btn" id="manCancel">取消</button>
         <button type="button" class="primary-btn" id="manSave">保存并使用</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 手动安装说明弹层 -->
+  <div id="installModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close="install"></div>
+    <div class="modal-sheet">
+      <div class="sheet-head">
+        <h3>安装到手机</h3>
+        <button type="button" class="icon-btn" data-close="install">✕</button>
+      </div>
+      <div id="installGuide" class="install-guide"></div>
+      <div class="modal-actions">
+        <button type="button" class="primary-btn" data-close="install">我知道了</button>
       </div>
     </div>
   </div>
