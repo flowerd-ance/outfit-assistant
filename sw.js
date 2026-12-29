@@ -1,7 +1,7 @@
-/* 穿搭助手 · Service Worker
- * 发布时请把 CACHE_VERSION 的末尾序号 +1（如 -1 → -2），手机下次打开自动更新。
+/* 穿搭助手 · Service Worker（冬季 v0.7）
+ * 发布时请把 CACHE_VERSION 的末尾序号 +1（如 -1 → -2），手机下次打开会提示新版本刷新。
  */
-const CACHE_VERSION = "outfit-winter-2026-12-26-8";
+const CACHE_VERSION = "outfit-winter-2026-12-29-1";
 
 const ASSETS = [
   "./",
@@ -28,7 +28,7 @@ self.addEventListener("install", function (event) {
   event.waitUntil(
     caches.open(CACHE_VERSION).then(function (cache) {
       return cache.addAll(ASSETS);
-    }).then(function () { return self.skipWaiting(); })
+    })
   );
 });
 
@@ -51,7 +51,7 @@ self.addEventListener("fetch", function (event) {
   try { url = new URL(req.url); } catch (e) { return; }
   // 跨域（Open-Meteo 天气接口）不缓存，直接走网络
   if (url.origin !== self.location.origin) return;
-  // 静态天气快照由页面自己按时间窗判断并回退，不进入 App 壳缓存。
+  // 静态天气快照由页面自己按时间窗判断并回退，不进入 App 壳缓存
   if (/\/weather\.json$/.test(url.pathname)) return;
 
   if (req.mode === "navigate") {

@@ -35,6 +35,8 @@ function qweatherPayload(startLocalHour, count) {
       forecastTime: new Date(firstUtcMs + i * 3600000).toISOString().replace(".000Z", "Z"),
       condition: { text: texts[i % texts.length], code: "test" },
       temperature: { value: 8 + i * 0.5, unit: "°C" },
+      feelsLike: { value: 5 + i * 0.5, unit: "°C" },
+      wind: { speed: { value: 18 + i, unit: "km/h" } },
       precipitation: {
         amount: { value: 0.1, unit: "mm" },
         probability: 0.31,
@@ -55,6 +57,8 @@ function openMeteoPayload() {
     hourly: {
       time,
       temperature_2m: temperature,
+      apparent_temperature: temperature.map((t) => t - 2),
+      wind_speed_10m: time.map(() => 16),
       precipitation_probability: time.map(() => 10),
       precipitation: time.map(() => 0),
       weather_code: time.map(() => 0)
@@ -80,11 +84,13 @@ await t("和风 JWT：字段、时间与 Ed25519 签名符合官方规范", asyn
   assert.equal(ok, true);
 });
 
-await t("和风数据归一化：UTC→上海时间、降水概率、天气码、逐小时顺序", () => {
+await t("和风数据归一化：UTC→上海时间、温度/体感/风速、降水概率、天气码、逐小时顺序", () => {
   const out = normalizeQWeather(qweatherPayload(8, 5));
   assert.equal(out.source, "qweather");
   assert.equal(out.hourly.time[0], "2026-12-26T08:00");
   assert.deepEqual(out.hourly.temperature_2m.slice(0, 3), [8, 8.5, 9]);
+  assert.deepEqual(out.hourly.apparent_temperature.slice(0, 3), [5, 5.5, 6]);
+  assert.deepEqual(out.hourly.wind_speed_10m.slice(0, 3), [18, 19, 20]);
   assert.deepEqual(out.hourly.precipitation_probability.slice(0, 3), [31, 31, 31]);
   assert.deepEqual(out.hourly.weather_code.slice(0, 4), [0, 2, 61, 63]);
 });

@@ -1,5 +1,5 @@
 /* ============================================================
- * 穿搭助手 · app.js（界面 + 天气请求 + 推荐调用）
+ * 穿搭助手 · app.js（冬季 v0.7：快照天气 + 轮换记忆 + 换一套 + 风寒/不穿羽绒服 + 安装引导）
  * 依赖：data.js（DATA）、engine.js（OutfitEngine）
  * ============================================================ */
 (function () {
@@ -10,23 +10,30 @@
   var HISTORY_KEY = "outfit_wear_history_v1";
   var PLAN_KEY = "outfit_wear_plan_v1";
   var SOCIAL_KEY = "social";
-  var weatherReqId = 0, weatherCtrl = null;
-  var installPrompt = null;
+  var PURPOSE_PRIORITY = ["formal", "date", "casual", "commute", "errand"];
+  var weatherReqId = 0, weatherCtrl = null, installPrompt = null;
 
   if (!DATA || !E) {
     document.body.innerHTML = "<p style='padding:24px'>数据或引擎加载失败，请刷新。</p>";
     return;
   }
 
+  var initDate = todayCN();
+  var initWeekday = E.weekdayOf(initDate);
+  var isWeekend = initWeekday === "周六" || initWeekday === "周日";
+
   var state = {
-    purpose: "commute",
-    date: todayCN(),
-    depart: "08:30",
+    purpose: isWeekend ? "casual" : "commute",
+    date: initDate,
+    depart: isWeekend ? "10:00" : "08:30",
     ret: "18:00",
+    windy: false,
+    noDown: false,
+    pickIndex: 0,
     raw: null,             // { hourly, fetchedAt, fetchedAtMs }
     cached: false,         // 是否使用缓存
     fetchError: "",
-    manual: null,          // { tMin, tMax, condition, rain, storm, fetchedAt }
+    manual: null,          // { tMin, tMax, condition, rain, storm, manualWindy, fetchedAt }
     weather: null,         // 当前时间窗的天气对象（给 engine）
     weatherMsg: "",
     result: null,
@@ -121,13 +128,20 @@
   function directWeatherUrl() {
     return "https://api.open-meteo.com/v1/forecast?latitude=" + encodeURIComponent(DATA.meta.lat) +
       "&longitude=" + encodeURIComponent(DATA.meta.lon) +
-      "&hourly=temperature_2m,precipitation_probability,precipitation,weather_code&timezone=" +
+      "&hourly=temperature_2m,apparent_temperature,wind_speed_10m,precipitation_probability,precipitation,weather_code&timezone=" +
       encodeURIComponent(DATA.meta.timezone) + "&forecast_days=4";
+  }
+
+  function isStaticSnapshotUrl(url) {
+    return /\.json(\?|$)/i.test(String(url || ""));
   }
 
   function gatewayWeatherUrl() {
     var base = String(DATA.meta.weatherGatewayUrl || "").trim();
     if (!base) return "";
+    if (isStaticSnapshotUrl(base)) {
+      return base + (base.indexOf("?") >= 0 ? "&" : "?") + "t=" + Date.now();
+    }
     var query = "lat=" + encodeURIComponent(DATA.meta.lat) + "&lon=" + encodeURIComponent(DATA.meta.lon) +
       "&date=" + encodeURIComponent(state.date) + "&depart=" + encodeURIComponent(state.depart) +
       "&return=" + encodeURIComponent(state.ret);
@@ -139,7 +153,7 @@
     var gateway = gatewayWeatherUrl();
     if (gateway) {
       sources.push({
-        kind: "gateway", label: "天气网关", url: gateway,
+        kind: "gateway", label: isStaticSnapshotUrl(gateway) ? "天气快照" : "天气网关", url: gateway,
         timeout: Number(DATA.meta.weatherGatewayTimeoutMs) || 5000
       });
     }
@@ -235,6 +249,8 @@
       state.weather = {
         city: "杭州", date: state.date, weekday: E.weekdayOf(state.date), condition: m.condition,
         tMin: m.tMin, tMax: m.tMax, tDeparture: m.tMin, tReturn: m.tMax,
+        tApparentMin: null, tApparentMax: null, windMax: null,
+        windy: !!m.manualWindy, manualWindy: !!m.manualWindy,
         rain: m.rain, storm: m.storm, precipProb: m.rain ? (m.storm ? 90 : 60) : 0,
         source: "手动输入", fetchedAt: m.fetchedAt, manual: true, cached: false,
         departTime: state.depart, returnTime: state.ret
@@ -247,6 +263,8 @@
     state.weather = {
       city: "杭州", date: state.date, weekday: E.weekdayOf(state.date), condition: stats.condition,
       tMin: stats.tMin, tMax: stats.tMax, tDeparture: stats.tDeparture, tReturn: stats.tReturn,
+      tApparentMin: stats.tApparentMin, tApparentMax: stats.tApparentMax,
+      windMax: stats.windMax, windy: stats.windy,
       rain: stats.rain, storm: stats.storm, precipProb: stats.precipProb,
       source: state.cached ? "上次缓存 · " + (state.raw.sourceLabel || "Open-Meteo") : (state.raw.sourceLabel || "Open-Meteo"),
       sourceUrl: state.raw.sourceUrl || "", fetchedAt: fetchedAtLabel(state.raw.fetchedAtMs, state.raw.fetchedAt),
@@ -263,14 +281,18 @@
       if (w.sourceUrl) {
         sourceHtml = '<a class="source-link" href="' + esc(w.sourceUrl) + '" target="_blank" rel="noopener">' + sourceHtml + "</a>";
       }
+      var windExtra = "";
+      if (typeof w.tApparentMin === "number") windExtra += " · 体感 " + esc(E.fmtTemp(w.tApparentMin)) + "°C";
+      if (typeof w.windMax === "number") windExtra += " · 最大风 " + esc(E.fmtTemp(w.windMax)) + "km/h";
+      var windyBadge = (w.windy || state.windy) ? '<span class="w-badge windy">💨 有风注意</span>' : "";
       card.innerHTML =
         '<div class="w-head">' +
           '<div class="w-icon">' + weatherIcon(w.condition, w.rain) + "</div>" +
           '<div class="w-main">' +
             '<div class="w-city">杭州 · 今日天气（' + esc(E.monthDay(w.date) + " " + w.weekday) + "）</div>" +
             '<div class="w-cond-temp">' + esc(w.condition) + " · 出门 " + esc(w.departTime) + ' <span class="temp">' + esc(E.fmtTemp(w.tDeparture)) + "°C</span> → 回来 " + esc(w.returnTime) + ' <span class="temp">' + esc(E.fmtTemp(w.tReturn)) + "°C</span></div>" +
-            '<div class="w-detail">期间 ' + esc(E.fmtTemp(w.tMin)) + "~" + esc(E.fmtTemp(w.tMax)) + "°C · 降水概率 " + Math.round(w.precipProb || 0) + "%" + (w.storm ? " · 有暴雨/大雨" : "") + "</div>" +
-            '<div class="w-meta"><span class="w-badge' + badgeCls + '">' + sourceHtml + '</span><span>' + esc(w.fetchedAt || "") + ' 获取</span><span>· 供核对</span></div>' +
+            '<div class="w-detail">期间 ' + esc(E.fmtTemp(w.tMin)) + "~" + esc(E.fmtTemp(w.tMax)) + "°C" + windExtra + " · 降水概率 " + Math.round(w.precipProb || 0) + "%" + (w.storm ? " · 有暴雨/大雨" : "") + "</div>" +
+            '<div class="w-meta"><span class="w-badge' + badgeCls + '">' + sourceHtml + "</span>" + windyBadge + "<span>" + esc(w.fetchedAt || "") + " 获取</span><span>· 供核对</span></div>" +
           "</div>" +
         "</div>" +
         '<div class="w-actions"><button type="button" data-wact="refresh">刷新天气</button><button type="button" data-wact="manual">天气不对？改天气</button></div>';
@@ -288,7 +310,7 @@
         var act = btn.getAttribute("data-wact");
         if (act === "refresh") {
           state.manual = null;
-          fetchWeather(true).then(function () { if (state.result) runRecommend(false); });
+          fetchWeather(true).then(function () { if (state.weather) runRecommend(false); });
         } else if (act === "manual") openManual();
       });
     });
@@ -298,9 +320,9 @@
     computeWeather();
     renderWeatherCard();
     bindWeatherCard();
-    if (state.weather && state.result) {
+    if (state.weather) {
       runRecommend(false);
-    } else if (!state.weather) {
+    } else {
       state.result = null;
       $("result").innerHTML = "";
     }
@@ -316,14 +338,19 @@
       $("result").innerHTML = '<div class="card empty-box">' + esc(state.weatherMsg || "还没拿到天气：请先刷新天气或手动改天气。") + "</div>";
       return;
     }
-    var recommendOpts = { purpose: state.purpose, weather: state.weather };
     var rotationPurpose = isRotationPurpose(state.purpose);
-    var history = storedHistory();
-    var plans = storedPlans();
-    var plan = rotationPurpose ? plans[SOCIAL_KEY] : null;
+    var recommendOpts = {
+      purpose: state.purpose,
+      weather: state.weather,
+      windy: state.windy,
+      noDown: state.noDown,
+      pickIndex: state.pickIndex
+    };
+    var plans = null, plan = null;
     if (rotationPurpose) {
-      // 上一次推荐如果跨到了新的一天且没有用户确认记录，就视为穿过的主推，
-      // 用它推进轮换；同一天重复查询则以 plan 锁定，不会每点一次就换一套。
+      var history = storedHistory();
+      plans = storedPlans();
+      plan = plans[SOCIAL_KEY] || plans[state.purpose] || null;
       var latestActual = historyFor(state.purpose, history);
       if (plan && plan.date < state.date && (!latestActual || !latestActual.date || plan.date > latestActual.date)) {
         history[SOCIAL_KEY] = {
@@ -333,12 +360,15 @@
         writeStore(HISTORY_KEY, history);
       }
       var previous = historyFor(state.purpose, history);
-      if (plan && plan.date === state.date) recommendOpts.lockedId = plan.outfitId;
+      if (state.pickIndex === 0 && plan && plan.date === state.date) recommendOpts.lockedId = plan.outfitId;
       else if (previous) recommendOpts.previous = previous;
     }
+
     var r = E.recommend(recommendOpts);
+    state.pickIndex = r.pickIndex || 0;
     state.result = r;
-    if (rotationPurpose && r && r.main) {
+
+    if (rotationPurpose && r && r.main && state.pickIndex === 0) {
       if (!plan || plan.date !== state.date) {
         var plannedIds = r.main.items.map(function (x) { return x.id; });
         plans[SOCIAL_KEY] = {
@@ -348,6 +378,7 @@
         writeStore(PLAN_KEY, plans);
       }
     }
+
     renderResult(r);
     if (scroll) {
       setTimeout(function () { var el = $("result"); if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 60);
@@ -380,7 +411,7 @@
     return "衣";
   }
 
-  function rowHtml(it, compact) {
+  function rowHtml(it) {
     var display = ((it.code ? it.code + " " : "") + it.name).trim();
     var thumb = it.img
       ? '<img src="' + esc(it.img) + '" alt="" loading="lazy">'
@@ -424,13 +455,20 @@
     if (!arr || !arr.length) return "";
     return '<ul class="' + cls + '">' + arr.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>";
   }
+
   function wearControlsHtml(slot, outfit) {
     if (!outfit || !isRotationPurpose(state.purpose)) return "";
     var selected = confirmedFor(state.purpose, state.date, outfit.id);
     var name = slot === "third" ? "备选2" : (slot === "alt" ? "备选1" : "主推");
     var label = selected ? "已记录：这次穿这套" : "我穿了" + name + "，点此记住";
-    var hint = slot === "main" ? '<div class="rotation-hint">约会 / 逛街会记录实际穿的那套；下一次会同时更换外套和下装。</div>' : "";
+    var hint = slot === "main" ? '<div class="rotation-hint">约会 / 逛街会记录实际穿的那套；下一次会自动同时更换外套和下装。</div>' : "";
     return '<div class="wear-row">' + hint + '<button type="button" class="wear-btn' + (selected ? " selected" : "") + '" data-wear="' + slot + '" aria-pressed="' + (selected ? "true" : "false") + '">' + label + "</button></div>";
+  }
+
+  function layerBadge(outfit) {
+    if (!outfit) return "";
+    var total = (outfit.layerPlan && outfit.layerPlan.totalUpper) || outfit.layers || 0;
+    return total >= 4 ? '<span class="layer-tag">上身 4 层抗风</span>' : "";
   }
 
   function renderResult(r) {
@@ -438,19 +476,21 @@
       $("result").innerHTML = '<div class="card empty-box">没有找到匹配模板，请检查数据。</div>';
       return;
     }
-    var w = r.weatherSummary;
-    var icon = weatherIcon(w.condition, w.rain);
     var html = "";
-    html += '<div class="answer-weather">' +
-      '<div class="aw-title">' + icon + " 今日天气（杭州 " + esc(E.monthDay(w.date) + " " + w.weekday) + "）</div>" +
-      "<div>" + esc(r.weatherText) + "</div>" +
-      '<div class="aw-actions"><button type="button" class="link-btn" data-action="manual">天气有误？手动改天气</button></div>' +
-      "</div>";
+    var total = r.totalCandidates || 1;
+    var swapBtn = total > 1
+      ? '<button type="button" class="swap-btn" data-action="swap">↻ 换一套（' + (r.pickIndex + 1) + "/" + total + "）</button>"
+      : "";
 
-    /* 主推 */
+    /* 主推（首屏直接展示，去掉重复天气卡） */
     html += '<section class="card main-card">' +
-      '<div class="eyebrow">主推方案 · ' + esc(r.bandLabel) + "</div>" +
-      '<h2 class="outfit-title">' + esc(r.main.name) + "</h2>" +
+      '<div class="card-head">' +
+        '<div class="card-head-main">' +
+          '<div class="eyebrow">主推方案 · ' + esc(r.bandLabel) + layerBadge(r.main) + "</div>" +
+          '<h2 class="outfit-title">' + esc(r.main.name) + "</h2>" +
+        "</div>" +
+        swapBtn +
+      "</div>" +
       '<div class="items-list">' + renderItemRows(r.main.items) + "</div>" +
       (r.main.tips && r.main.tips.length ? '<div class="tips-line">💡 ' + esc(r.main.tips.join("；")) + "</div>" : "") +
       '<div class="block"><h3>为什么这么搭</h3>' + listHtml(r.reasons, "reason-list") + "</div>" +
@@ -461,10 +501,15 @@
       wearControlsHtml("main", r.main) +
       "</section>";
 
-    /* 备选 */
+    /* 备选 1 */
     html += '<section class="card alt-card">' +
-      '<div class="eyebrow">备选方案（' + (r.third ? "2 套" : "1 套") + '）</div>' +
-      '<h2 class="outfit-title">' + esc(r.alt ? r.alt.name : "暂无备选") + "</h2>" +
+      '<div class="card-head">' +
+        '<div class="card-head-main">' +
+          '<div class="eyebrow">' + (r.third ? "备选方案 1（分散外套/下装）" : "备选方案（不同外层优先）") + layerBadge(r.alt) + "</div>" +
+          '<h2 class="outfit-title">' + esc(r.alt ? r.alt.name : "暂无备选") + "</h2>" +
+        "</div>" +
+        (r.alt && total > 1 ? '<button type="button" class="swap-btn" data-action="swap">↻ 换一套</button>' : "") +
+      "</div>" +
       (r.alt
         ? '<div class="items-list">' + renderItemRows(r.alt.items) + "</div>" +
           (r.alt.tips && r.alt.tips.length ? '<div class="tips-line">💡 ' + esc(r.alt.tips.join("；")) + "</div>" : "")
@@ -472,11 +517,15 @@
       wearControlsHtml("alt", r.alt) +
       "</section>";
 
-    /* 第三套：约会/逛街专属 */
+    /* 备选 2：约会/逛街专属 */
     if (r.third) {
       html += '<section class="card alt-card third-card">' +
-        '<div class="eyebrow">备选方案 2</div>' +
-        '<h2 class="outfit-title">' + esc(r.third.name) + "</h2>" +
+        '<div class="card-head">' +
+          '<div class="card-head-main">' +
+            '<div class="eyebrow">备选方案 2' + layerBadge(r.third) + "</div>" +
+            '<h2 class="outfit-title">' + esc(r.third.name) + "</h2>" +
+          "</div>" +
+        "</div>" +
         '<div class="items-list">' + renderItemRows(r.third.items) + "</div>" +
         (r.third.tips && r.third.tips.length ? '<div class="tips-line">💡 ' + esc(r.third.tips.join("；")) + "</div>" : "") +
         wearControlsHtml("third", r.third) +
@@ -488,10 +537,15 @@
     box.querySelectorAll("[data-item]").forEach(function (el) {
       el.addEventListener("click", function () { openItem(el.getAttribute("data-item")); });
     });
-    var mbtn = box.querySelector('[data-action="manual"]');
-    if (mbtn) mbtn.addEventListener("click", openManual);
     box.querySelectorAll("[data-wear]").forEach(function (btn) {
       btn.addEventListener("click", function () { recordWear(btn.getAttribute("data-wear")); });
+    });
+    box.querySelectorAll('[data-action="swap"]').forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        if (total <= 1) return;
+        state.pickIndex = (state.pickIndex + 1) % total;
+        runRecommend(false);
+      });
     });
   }
 
@@ -528,6 +582,7 @@
     $("manMin").value = w ? E.fmtTemp(w.tMin) : "";
     $("manMax").value = w ? E.fmtTemp(w.tMax) : "";
     $("manCond").value = w ? (w.condition && Array.prototype.some.call($("manCond").options, function (o) { return o.value === w.condition; }) ? w.condition : "晴") : "晴";
+    if ($("manWindy")) $("manWindy").checked = !!(w && (w.manualWindy || w.windy));
     $("manualModal").classList.remove("hidden");
   }
   function closeManual() { $("manualModal").classList.add("hidden"); }
@@ -538,7 +593,9 @@
     var cond = $("manCond").value;
     var rain = /雨|雪/.test(cond);
     var storm = /大雨|雨夹雪|雪/.test(cond);
-    state.manual = { tMin: min, tMax: max, condition: cond, rain: rain, storm: storm, fetchedAt: hhmmNow(), fetchedAtMs: Date.now() };
+    var manualWindy = !!($("manWindy") && $("manWindy").checked);
+    state.manual = { tMin: min, tMax: max, condition: cond, rain: rain, storm: storm, manualWindy: manualWindy, fetchedAt: hhmmNow(), fetchedAtMs: Date.now() };
+    state.pickIndex = 0;
     closeManual();
     runRecommend(true);
   }
@@ -606,7 +663,7 @@
     if (standaloneMode()) setInstallButtons("已安装", true);
   }
 
-  /* ---------------- 目的 / 时间 ---------------- */
+  /* ---------------- 目的 / 微调 / 时间 ---------------- */
   function renderPurposeChips() {
     $("purposeChips").innerHTML = DATA.purposes.map(function (p) {
       return '<button type="button" class="chip' + (p.id === state.purpose ? " active" : "") + '" data-purpose="' + esc(p.id) + '">' + esc(p.label) + "</button>";
@@ -614,23 +671,72 @@
     $("purposeChips").querySelectorAll("[data-purpose]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         state.purpose = btn.getAttribute("data-purpose");
+        state.pickIndex = 0;
         renderPurposeChips();
+        if (state.weather) runRecommend(false);
       });
     });
   }
   function bindPurposeOther() {
-    $("purposeOther").addEventListener("input", function () {
-      var txt = $("purposeOther").value.trim();
+    var inp = $("purposeOther");
+    inp.addEventListener("input", function () {
+      var txt = inp.value.trim();
       if (!txt) return;
-      for (var i = 0; i < DATA.purposes.length; i++) {
-        var p = DATA.purposes[i];
+      for (var i = 0; i < PURPOSE_PRIORITY.length; i++) {
+        var pid = PURPOSE_PRIORITY[i];
+        var p = DATA.purposes.find(function (x) { return x.id === pid; });
+        if (!p) continue;
         var hit = (p.keywords || []).some(function (k) { return txt.indexOf(k) >= 0; });
         if (hit) {
-          if (state.purpose !== p.id) { state.purpose = p.id; renderPurposeChips(); }
+          if (state.purpose !== p.id) {
+            state.purpose = p.id;
+            state.pickIndex = 0;
+            renderPurposeChips();
+            if (state.weather) runRecommend(false);
+          }
           break;
         }
       }
     });
+    inp.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        state.pickIndex = 0;
+        runRecommend(true);
+      }
+    });
+  }
+
+  function syncToggles() {
+    var wt = $("windyToggle"), nt = $("noDownToggle");
+    if (wt) {
+      wt.classList.toggle("active", !!state.windy);
+      wt.setAttribute("aria-pressed", state.windy ? "true" : "false");
+    }
+    if (nt) {
+      nt.classList.toggle("active", !!state.noDown);
+      nt.setAttribute("aria-pressed", state.noDown ? "true" : "false");
+    }
+  }
+  function bindToggles() {
+    var wt = $("windyToggle"), nt = $("noDownToggle");
+    if (wt) {
+      wt.addEventListener("click", function () {
+        state.windy = !state.windy;
+        state.pickIndex = 0;
+        syncToggles();
+        if (state.weather) runRecommend(false);
+      });
+    }
+    if (nt) {
+      nt.addEventListener("click", function () {
+        state.noDown = !state.noDown;
+        state.pickIndex = 0;
+        syncToggles();
+        if (state.weather) runRecommend(false);
+      });
+    }
+    syncToggles();
   }
 
   function bindTimeInputs() {
@@ -642,6 +748,15 @@
       state.date = di.value || today;
       state.depart = dep.value || "08:30";
       state.ret = ret.value || "18:00";
+      state.pickIndex = 0;
+      var gw = String(DATA.meta.weatherGatewayUrl || "").trim();
+      if (!state.manual && gw && !isStaticSnapshotUrl(gw) && state.raw) {
+        var covered = E.computeWindowStats(state.raw.hourly, state.date + "T" + state.depart, state.date + "T" + state.ret);
+        if (!covered) {
+          fetchWeather(true);
+          return;
+        }
+      }
       updateWeather();
     }
     di.addEventListener("change", onChange);
@@ -711,10 +826,12 @@
       counts.pending + " 待买" + (counts.retired ? " + " + counts.retired + " 已闲置" : "") +
       "）；搭配模板 " + DATA.outfits.length + " 套；数据来源：" + DATA.meta.source + "。";
     $("aboutUpdated").textContent = DATA.meta.updated;
-    var gatewayConfigured = !!String(DATA.meta.weatherGatewayUrl || "").trim();
-    $("aboutWeather").textContent = gatewayConfigured
-      ? "优先读取 GitHub Pages 定时快照：和风天气为主通道，缺少过去小时时只由 Open-Meteo 补齐；和风失败、快照超过 75 分钟未更新或读取失败时改用 Open-Meteo。手机端会缓存最近一次成功结果，仍失败时可手动输入。实际来源以天气卡为准。"
-      : "当前未配置天气网关，网页直接使用 Open-Meteo。配置网关后将按「和风天气主通道 → Open-Meteo 兜底」运行，缓存和手动输入仍作最后回退。";
+    var gw = String(DATA.meta.weatherGatewayUrl || "").trim();
+    $("aboutWeather").textContent = isStaticSnapshotUrl(gw)
+      ? "优先读取 GitHub Actions 每小时生成的同源天气快照（和风天气为主通道，缺少过去小时时由 Open-Meteo 补齐）；快照不可用或超过 75 分钟未更新时自动直连 Open-Meteo，仍失败时使用手机缓存或手动输入。"
+      : (gw
+        ? "通过穿搭助手天气网关获取：和风天气为主通道；和风失败时改用 Open-Meteo，缺少过去小时时由 Open-Meteo 补齐。服务端和手机端都会缓存最近一次成功结果，仍失败时可手动输入。"
+        : "当前未配置天气网关，网页直接使用 Open-Meteo；缓存和手动输入作最后回退。");
   }
 
   /* ---------------- Service Worker ---------------- */
@@ -731,9 +848,11 @@
           }
         });
       }
+      if (reg.waiting && navigator.serviceWorker.controller) {
+        $("updateBar").classList.remove("hidden");
+      }
       if (reg.installing) watch(reg.installing);
       reg.addEventListener("updatefound", function () { watch(reg.installing); });
-      // 回到前台时检查更新
       document.addEventListener("visibilitychange", function () {
         if (document.visibilityState === "visible") reg.update().catch(function () {});
       });
@@ -768,17 +887,18 @@
   function init() {
     renderPurposeChips();
     bindPurposeOther();
+    bindToggles();
     bindTimeInputs();
-    bindTabs();
     bindInstall();
+    bindTabs();
     renderAbout();
     renderCloset();
 
-    // 先在内存里准备缓存天气（若有），随后自动刷新
     var c = loadRawCache();
     if (c) { state.raw = c; state.cached = true; }
 
     $("goBtn").addEventListener("click", function () {
+      state.pickIndex = 0;
       if (!state.manual && !state.raw) {
         $("goBtn").disabled = true;
         fetchWeather(true).then(function (result) {
@@ -786,18 +906,17 @@
           if (result !== "stale") runRecommend(true);
         });
       } else {
-        // 结果存在时再点也强制重算（时间/目的可能已变）
         runRecommend(true);
       }
     });
     $("manualBtn").addEventListener("click", openManual);
     $("refreshWeatherBtn").addEventListener("click", function () {
       state.manual = null;
-      fetchWeather(true).then(function (result) { if (result !== "stale" && state.result) runRecommend(false); });
+      fetchWeather(true).then(function (result) { if (result !== "stale" && state.weather) runRecommend(false); });
     });
     $("topRefresh").addEventListener("click", function () {
       state.manual = null;
-      fetchWeather(true).then(function (result) { if (result !== "stale" && state.result) runRecommend(false); });
+      fetchWeather(true).then(function (result) { if (result !== "stale" && state.weather) runRecommend(false); });
     });
     $("manCancel").addEventListener("click", closeManual);
     $("manSave").addEventListener("click", saveManual);
@@ -807,7 +926,6 @@
 
     registerSW();
 
-    // 自动获取杭州天气（打开即请求）
     if (c) updateWeather();
     fetchWeather(!c);
   }

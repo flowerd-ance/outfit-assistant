@@ -115,9 +115,20 @@ export function normalizeQWeather(payload) {
     var amount = number(precip.amount && precip.amount.value, 0);
     var probability = number(precip.probability, 0);
     if (probability >= 0 && probability <= 1) probability *= 100;
+    var feelsRaw = h.feelsLike && typeof h.feelsLike === "object" ? h.feelsLike.value :
+      (h.apparentTemperature && typeof h.apparentTemperature === "object" ? h.apparentTemperature.value : h.feelsLike);
+    var feels = number(feelsRaw, NaN);
+    var windObj = h.wind && h.wind.speed ? h.wind.speed : null;
+    var windRaw = windObj && typeof windObj === "object" ? windObj.value : (h.windSpeed != null ? h.windSpeed : windObj);
+    var wind = number(windRaw, NaN);
+    if (Number.isFinite(wind) && windObj && windObj.unit && /m\/s/i.test(String(windObj.unit))) {
+      wind = wind * 3.6;
+    }
     return {
       time: time,
       temperature: round1(temp),
+      apparent: Number.isFinite(feels) ? round1(feels) : null,
+      windSpeed: Number.isFinite(wind) ? Math.max(0, round1(wind)) : null,
       probability: Math.max(0, Math.min(100, round1(probability))),
       precipitation: Math.max(0, round1(amount)),
       code: weatherCodeFromText(h.condition && h.condition.text)
@@ -134,6 +145,8 @@ export function normalizeQWeather(payload) {
     hourly: {
       time: rows.map(function (x) { return x.time; }),
       temperature_2m: rows.map(function (x) { return x.temperature; }),
+      apparent_temperature: rows.map(function (x) { return x.apparent; }),
+      wind_speed_10m: rows.map(function (x) { return x.windSpeed; }),
       precipitation_probability: rows.map(function (x) { return x.probability; }),
       precipitation: rows.map(function (x) { return x.precipitation; }),
       weather_code: rows.map(function (x) { return x.code; })
@@ -150,10 +163,19 @@ export function mergeMissingHours(primary, fill) {
   function add(source, overwrite) {
     var h = source.hourly;
     for (var i = 0; i < h.time.length; i++) {
-      if (!overwrite && rows[h.time[i]]) continue;
-      rows[h.time[i]] = {
-        time: h.time[i],
+      var t = h.time[i];
+      var appVal = h.apparent_temperature && typeof h.apparent_temperature[i] === "number" ? h.apparent_temperature[i] : null;
+      var windVal = h.wind_speed_10m && typeof h.wind_speed_10m[i] === "number" ? h.wind_speed_10m[i] : null;
+      if (!overwrite && rows[t]) {
+        if (rows[t].apparent_temperature == null && appVal != null) rows[t].apparent_temperature = appVal;
+        if (rows[t].wind_speed_10m == null && windVal != null) rows[t].wind_speed_10m = windVal;
+        continue;
+      }
+      rows[t] = {
+        time: t,
         temperature_2m: h.temperature_2m[i],
+        apparent_temperature: appVal,
+        wind_speed_10m: windVal,
         precipitation_probability: h.precipitation_probability ? h.precipitation_probability[i] : 0,
         precipitation: h.precipitation ? h.precipitation[i] : 0,
         weather_code: h.weather_code ? h.weather_code[i] : 0
@@ -167,6 +189,8 @@ export function mergeMissingHours(primary, fill) {
     hourly: {
       time: list.map(function (x) { return x.time; }),
       temperature_2m: list.map(function (x) { return x.temperature_2m; }),
+      apparent_temperature: list.map(function (x) { return x.apparent_temperature; }),
+      wind_speed_10m: list.map(function (x) { return x.wind_speed_10m; }),
       precipitation_probability: list.map(function (x) { return x.precipitation_probability; }),
       precipitation: list.map(function (x) { return x.precipitation; }),
       weather_code: list.map(function (x) { return x.weather_code; })
@@ -238,7 +262,7 @@ async function fetchQWeather(env, latKey, lonKey, fetchFn, nowMs) {
 function openMeteoUrl(env, lat, lon) {
   var base = String(env.OPEN_METEO_BASE_URL || "https://api.open-meteo.com/v1/forecast").replace(/\/$/, "");
   return base + "?latitude=" + encodeURIComponent(lat) + "&longitude=" + encodeURIComponent(lon) +
-    "&hourly=temperature_2m,precipitation_probability,precipitation,weather_code&timezone=Asia%2FShanghai&forecast_days=4";
+    "&hourly=temperature_2m,apparent_temperature,wind_speed_10m,precipitation_probability,precipitation,weather_code&timezone=Asia%2FShanghai&forecast_days=4";
 }
 
 async function fetchOpenMeteo(env, lat, lon, fetchFn) {

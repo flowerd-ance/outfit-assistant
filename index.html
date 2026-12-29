@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#1F1E1B">
-  <meta name="description" content="杭州冬季穿搭助手：自动天气 + 主推与备选搭配">
+  <meta name="description" content="杭州冬季穿搭助手：自动天气 + 步行风寒与4层抗风 + 主推与备选搭配">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="穿搭助手">
@@ -57,7 +57,12 @@
             </label>
           </div>
 
-          <button type="button" class="primary-btn" id="goBtn">今天穿什么</button>
+          <div class="toggle-row" aria-label="快捷微调">
+            <button type="button" class="toggle-chip" id="windyToggle" aria-pressed="false">💨 风大 / 步行多</button>
+            <button type="button" class="toggle-chip" id="noDownToggle" aria-pressed="false">🚫 不穿羽绒服</button>
+          </div>
+
+          <button type="button" class="primary-btn" id="goBtn">重新生成搭配</button>
           <div class="quick-row">
             <button type="button" class="link-btn" id="manualBtn">天气不对？手动改天气</button>
             <button type="button" class="link-btn" id="refreshWeatherBtn">刷新天气</button>
@@ -81,25 +86,25 @@
       <section id="tab-about" class="tab" aria-label="说明">
         <div class="panel about">
           <h2>关于</h2>
-          <p>杭州冬季穿搭助手（<span id="aboutVersion"></span>）。打开即按杭州当日天气推荐：<b>主推 1 套 + 备选 1 套</b>，带名称与缩略图。</p>
+          <p>杭州冬季穿搭助手（<span id="aboutVersion"></span>）。打开即按杭州当日天气推荐：常规给 <b>主推 1 套 + 异外层备选 1 套</b>，约会/逛街给 <b>3 套分散方案</b>，并支持一键「换一套」与「我穿了这套」轮换避重。</p>
 
           <div class="about-block">
             <h3>天气来源</h3>
             <p id="aboutWeather"></p>
-            <p class="muted">坐标杭州 30.27°N, 120.16°E，按出门–回来时间窗取逐小时温度与降水；不做骑行风寒修正（已配置防风被）。</p>
-            <p class="muted">和风查询频率：定时机制每小时最多查询和风 1 次；按 30 天月份估算约 720 次/月（28–31 天月份约 672–744 次，手动触发或天气管线更新会额外增加）。手机通常只读取快照，不直接查询和风。</p>
-            <p class="muted">每次回答最上方都会列出天气、时段温度、降水概率、来源与获取时间，方便你核对；如与体感不符，点「天气不对？手动改天气」。</p>
+            <p class="muted">坐标杭州 30.27°N, 120.16°E，按出门–回来时间窗取逐小时温度、体感温度、风速与降水；上班骑行已配防风被不计骑行风寒，约会/逛街等步行场景遇大风自动按体感与 4 层抗风评估。</p>
+            <p class="muted">和风查询频率：定时机制每小时最多查询和风 1 次；按 30 天月份估算约 720 次/月（28–31 天月份约 672–744 次）。手机通常只读取快照，不直接查询和风。</p>
+            <p class="muted">顶部天气卡实时展示时段温度、风速/体感、降水概率、来源与获取时间；如与体感不符，点「天气不对？手动改天气」。</p>
           </div>
 
           <div class="about-block">
             <h3>数据</h3>
             <p id="aboutData"></p>
-            <p class="muted">数据更新：<span id="aboutUpdated"></span>。以后在电脑端改好数据并让 AI「同步」后，手机下次打开会自动更新（或点下方「检查更新」）。</p>
+            <p class="muted">数据更新：<span id="aboutUpdated"></span>。以后在电脑端改好数据并同步到 GitHub Pages 后，手机下次打开会提示新版本刷新（或点下方「检查更新」）。</p>
           </div>
 
           <div class="about-block">
             <h3>隐私</h3>
-            <p>全部规则与衣柜数据都在手机本地运行。约会/逛街的实际穿着选择只记在本机，用于下次轮换外套和下装。天气优先读取 GitHub Pages 上的定时快照；只有快照不可用且直连 Open-Meteo 兜底时，手机才向 Open-Meteo 发送杭州坐标。无账号、无统计。</p>
+            <p id="aboutPrivacy">全部规则与衣柜数据都在手机本地运行。约会/逛街的实际穿着选择只记在本机，用于下次轮换外套和下装。天气优先读取 GitHub Pages 上的定时快照；只有快照不可用且直连 Open-Meteo 兜底时，手机才向 Open-Meteo 发送杭州坐标。无账号、无统计。</p>
           </div>
 
           <div class="about-block">
@@ -111,13 +116,12 @@
           <div class="about-block">
             <h3>规则摘要</h3>
             <ul class="plain-list">
-              <li>待买件（外套07 米色西装）永不推荐。</li>
-              <li>鞋04：0–10°C 日常通勤（晴雨都穿，基础防泼溅）；不配米白/黑西裤、不配蓝条纹衬衫+领带；暴雨/积水换鞋03 + 带伞。</li>
-              <li>外套08 格纹西装：只扣上面一粒或敞开；不配红格纹围巾/摇粒绒/红卫衣。</li>
-              <li>雨天优先冲锋衣；渔夫大衣/风衣不防雨，带伞或打车。</li>
-              <li>骑行防风被：不计风寒，不推荐防风裤/护膝。</li>
-              <li>保暖层次：冷档至少外套内两层；0–6°C 及以下的约会/逛街用三层内搭，渔夫大衣风大时只作备选。</li>
-              <li>约会/逛街：固定给 3 套并尽量分散外套和下装；黑色羽绒服最多一套，下次主推同时更换外套和下装。</li>
+              <li>待买件（外套07 米色西装）永不推荐；卡其泡泡纱领带（配饰01）冬季停用。</li>
+              <li>步行有风 / 不穿羽绒服时优先 4 层抗风大衣组合（打底 + 梭织衬衫挡风 + 开衫/卫衣 + 外套），并把围巾塞进门襟内侧封风。</li>
+              <li>鞋04：0–10°C 日常通勤（晴雨都穿，基础防泼溅）；不配米白西裤、黑西裤、灰绿羊毛裤；暴雨/积水换鞋03 + 带伞。</li>
+              <li>焦糖半高领与铁锈棕拉绒裤拆开穿，避免暖棕顺色发闷；外套08 只扣上面一粒或敞开，不配红格纹围巾/摇粒绒/红卫衣。</li>
+              <li>上班骑行已配防风被：不计骑行风寒、不推荐防风裤/护膝；约会/逛街步行场景按风速与体感修正。</li>
+              <li>约会/逛街：固定给 3 套并尽量分散外套和下装；黑羽绒最多占 1 套，点「我穿了这套」下次自动避重。</li>
             </ul>
           </div>
 
@@ -167,6 +171,10 @@
           <option>晴</option><option>多云</option><option>阴</option>
           <option>小雨</option><option>中雨</option><option>大雨</option><option>雨夹雪</option><option>雪</option>
         </select>
+      </label>
+      <label class="check-row">
+        <input type="checkbox" id="manWindy">
+        <span>室外有风 / 步行体感更冷（优先 4 层抗风）</span>
       </label>
       <div class="modal-actions">
         <button type="button" class="secondary-btn" id="manCancel">取消</button>
