@@ -1,7 +1,7 @@
-/* 穿搭助手 · Service Worker（冬季 v0.7）
+/* 穿搭助手 · Service Worker（四季 v1.0）
  * 发布时请把 CACHE_VERSION 的末尾序号 +1（如 -1 → -2），手机下次打开会提示新版本刷新。
  */
-const CACHE_VERSION = "outfit-winter-2026-12-29-1";
+const CACHE_VERSION = "outfit-allseason-2027-01-02-2";
 
 const ASSETS = [
   "./",
@@ -15,12 +15,15 @@ const ASSETS = [
   "./icons/icon-512.png",
   "./icons/apple-touch-icon.png",
   "./thumbs/outer01.jpg", "./thumbs/outer02.jpg", "./thumbs/outer03.jpg", "./thumbs/outer04.jpg",
-  "./thumbs/outer05.jpg", "./thumbs/outer06.jpg", "./thumbs/outer07.jpg", "./thumbs/outer08.jpg",
+  "./thumbs/outer05.jpg", "./thumbs/outer06.jpg", "./thumbs/outer08.jpg",
   "./thumbs/top01.jpg", "./thumbs/top02.jpg", "./thumbs/top03.jpg", "./thumbs/top04.jpg",
-  "./thumbs/top05.jpg", "./thumbs/top12.jpg", "./thumbs/top13.jpg", "./thumbs/top14.jpg", "./thumbs/top15.jpg",
-  "./thumbs/bottom04.jpg", "./thumbs/bottom05.jpg", "./thumbs/bottom06.jpg", "./thumbs/bottom07.jpg",
-  "./thumbs/bottom08.jpg", "./thumbs/bottom11.jpg",
-  "./thumbs/shoe01.jpg", "./thumbs/shoe03.jpg", "./thumbs/shoe04.jpg",
+  "./thumbs/top05.jpg", "./thumbs/top06.jpg", "./thumbs/top07.jpg", "./thumbs/top08.jpg",
+  "./thumbs/top09.jpg", "./thumbs/top10.jpg", "./thumbs/top11.jpg", "./thumbs/top12.jpg",
+  "./thumbs/top13.jpg", "./thumbs/top14.jpg", "./thumbs/top15.jpg",
+  "./thumbs/bottom01.jpg", "./thumbs/bottom02.jpg", "./thumbs/bottom03.jpg", "./thumbs/bottom04.jpg",
+  "./thumbs/bottom05.jpg", "./thumbs/bottom06.jpg", "./thumbs/bottom07.jpg", "./thumbs/bottom08.jpg",
+  "./thumbs/bottom09.jpg", "./thumbs/bottom10.jpg", "./thumbs/bottom11.jpg",
+  "./thumbs/shoe01.jpg", "./thumbs/shoe02.jpg", "./thumbs/shoe03.jpg", "./thumbs/shoe04.jpg",
   "./thumbs/acc01.jpg", "./thumbs/acc02.jpg", "./thumbs/acc03.jpg", "./thumbs/acc04.jpg"
 ];
 

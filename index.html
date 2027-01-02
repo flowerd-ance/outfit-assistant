@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#1F1E1B">
-  <meta name="description" content="杭州冬季穿搭助手：自动天气 + 步行风寒与4层抗风 + 主推与备选搭配">
+  <meta name="description" content="杭州四季穿搭助手：冬/春秋/夏自动天气 + 步行风寒与盛夏单层约束 + 主推与备选搭配">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="穿搭助手">
-  <title>穿搭助手 · 杭州冬季</title>
+  <title>穿搭助手 · 杭州四季</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -24,7 +24,7 @@
       <div class="brand">
         <span class="brand-dot"></span>
         <span>穿搭助手</span>
-        <span class="brand-sub">杭州 · 冬季</span>
+        <span class="brand-sub" id="brandSub">杭州 · 四季</span>
       </div>
       <div class="top-actions">
         <button type="button" class="install-pill" id="installTop">安装到手机</button>
@@ -57,9 +57,9 @@
             </label>
           </div>
 
-          <div class="toggle-row" aria-label="快捷微调">
-            <button type="button" class="toggle-chip" id="windyToggle" aria-pressed="false">💨 风大 / 步行多</button>
-            <button type="button" class="toggle-chip" id="noDownToggle" aria-pressed="false">🚫 不穿羽绒服</button>
+          <div class="toggle-row" id="toggleRow" aria-label="快捷微调">
+            <button type="button" class="toggle-chip" data-toggle="windy" aria-pressed="false">💨 风大 / 步行多</button>
+            <button type="button" class="toggle-chip" data-toggle="noDown" aria-pressed="false">🚫 不穿羽绒服</button>
           </div>
 
           <button type="button" class="primary-btn" id="goBtn">重新生成搭配</button>
@@ -78,7 +78,8 @@
           <h2>我的衣柜</h2>
           <span class="muted" id="closetCount"></span>
         </div>
-        <div class="chips small" id="closetChips"></div>
+        <div class="chips small season-chips" id="closetSeasonChips" aria-label="按季节筛选"></div>
+        <div class="chips small" id="closetChips" aria-label="按类别筛选"></div>
         <div class="closet-grid" id="closetGrid"></div>
       </section>
 
@@ -86,14 +87,14 @@
       <section id="tab-about" class="tab" aria-label="说明">
         <div class="panel about">
           <h2>关于</h2>
-          <p>杭州冬季穿搭助手（<span id="aboutVersion"></span>）。打开即按杭州当日天气推荐：常规给 <b>主推 1 套 + 异外层备选 1 套</b>，约会/逛街给 <b>3 套分散方案</b>，并支持一键「换一套」与「我穿了这套」轮换避重。</p>
+          <p>杭州四季穿搭助手（<span id="aboutVersion"></span>）。打开即按杭州当日天气自动匹配 <b>冬季 / 春秋 / 夏季</b> 9 个温度档：常规给 <b>主推 1 套 + 差异化备选 1 套</b>，约会/逛街给 <b>3 套分散方案</b>，并支持一键「换一套」与「我穿了这套」轮换避重。</p>
 
           <div class="about-block">
             <h3>天气来源</h3>
             <p id="aboutWeather"></p>
-            <p class="muted">坐标杭州 30.27°N, 120.16°E，按出门–回来时间窗取逐小时温度、体感温度、风速与降水；上班骑行已配防风被不计骑行风寒，约会/逛街等步行场景遇大风自动按体感与 4 层抗风评估。</p>
+            <p class="muted">坐标杭州 30.27°N, 120.16°E，按出门–回来时间窗取逐小时温度、体感温度、风速与降水；冬季上班骑行已配防风被不计骑行风寒，步行遇风按体感与 4 层抗风评估；夏季按最高温与高湿体感自动切换盛夏单层模式。</p>
             <p class="muted">和风查询频率：定时机制每小时最多查询和风 1 次；按 30 天月份估算约 720 次/月（28–31 天月份约 672–744 次）。手机通常只读取快照，不直接查询和风。</p>
-            <p class="muted">顶部天气卡实时展示时段温度、风速/体感、降水概率、来源与获取时间；如与体感不符，点「天气不对？手动改天气」。</p>
+            <p class="muted">顶部天气卡实时展示时段温度、风速/体感、降水概率、来源与获取时间；如与体感不符或想预览其他季节，点「天气不对？手动改天气」。</p>
           </div>
 
           <div class="about-block">
@@ -104,7 +105,7 @@
 
           <div class="about-block">
             <h3>隐私</h3>
-            <p id="aboutPrivacy">全部规则与衣柜数据都在手机本地运行。约会/逛街的实际穿着选择只记在本机，用于下次轮换外套和下装。天气优先读取 GitHub Pages 上的定时快照；只有快照不可用且直连 Open-Meteo 兜底时，手机才向 Open-Meteo 发送杭州坐标。无账号、无统计。</p>
+            <p id="aboutPrivacy">全部规则与衣柜数据都在手机本地运行。约会/逛街的实际穿着选择只记在本机，用于下次轮换外套/上装和下装。天气优先读取 GitHub Pages 上的定时快照；只有快照不可用且直连 Open-Meteo 兜底时，手机才向 Open-Meteo 发送杭州坐标。无账号、无统计。</p>
           </div>
 
           <div class="about-block">
@@ -114,14 +115,12 @@
           </div>
 
           <div class="about-block">
-            <h3>规则摘要</h3>
+            <h3>四季核心规则摘要</h3>
             <ul class="plain-list">
-              <li>待买件（外套07 米色西装）永不推荐；卡其泡泡纱领带（配饰01）冬季停用。</li>
-              <li>步行有风 / 不穿羽绒服时优先 4 层抗风大衣组合（打底 + 梭织衬衫挡风 + 开衫/卫衣 + 外套），并把围巾塞进门襟内侧封风。</li>
-              <li>鞋04：0–10°C 日常通勤（晴雨都穿，基础防泼溅）；不配米白西裤、黑西裤、灰绿羊毛裤；暴雨/积水换鞋03 + 带伞。</li>
-              <li>焦糖半高领与铁锈棕拉绒裤拆开穿，避免暖棕顺色发闷；外套08 只扣上面一粒或敞开，不配红格纹围巾/摇粒绒/红卫衣。</li>
-              <li>上班骑行已配防风被：不计骑行风寒、不推荐防风裤/护膝；约会/逛街步行场景按风速与体感修正。</li>
-              <li>约会/逛街：固定给 3 套并尽量分散外套和下装；黑羽绒最多占 1 套，点「我穿了这套」下次自动避重。</li>
+              <li><b>通用</b>：腰腹绝不紧绷；约会/逛街固定 3 套分散并记录轮换；待买/已闲置单品不进入推荐。</li>
+              <li><b>冬季（&lt;18°C）</b>：卡其泡泡纱领带停用；焦糖半高领与铁锈棕拉绒裤拆开穿；铁锈棕拉绒裤限 14°C 以下；灰绿羊毛裤锁定鞋03；鞋04 不配西裤/灰绿裤；步行有风/不穿羽绒服切 4 层抗风大衣 + 围巾塞门襟封风；上班骑行已配防风被。</li>
+              <li><b>春秋（18–26°C）</b>：18–22°C 卡姆登风衣敞开/炭灰开衫敞开叠白T主场（风衣只配深色下装、不防水、不配领带）；22–26°C 丹宁衬衫改敞开叠白T、常规避开羊毛西裤+重黑靴；哈林顿绝不拉链也不配深绿束脚裤；深绿束脚裤绝不配鞋03；西裤绝不配鞋02；卡其泡泡纱领带回归正式主场。</li>
+              <li><b>夏季（26°C+ / 盛夏 33°C+）</b>：怕热易出汗，盛夏 33°C+ 一律单层不叠穿、禁牛仔与中厚西裤；初夏 26–29°C 可两层敞开，30°C+ 自动切单层优先；雨天小中雨优先哑光皮面鞋01防进湿、雷阵雨切快干鞋02；酒红短裤改短前自动降权；支持「全程空调房」与「不穿短裤」一键切换。</li>
             </ul>
           </div>
 
@@ -157,24 +156,30 @@
         <h3>手动天气（杭州）</h3>
         <button type="button" class="icon-btn" data-close="manual">✕</button>
       </div>
-      <p class="muted small-text">天气接口异常或你想按体感微调时使用；保存后结果会标注「手动输入」。</p>
+      <p class="muted small-text">天气接口异常、按体感微调，或想预览其他季节搭配时使用；保存后结果会标注「手动输入」。</p>
+      <div class="preset-row" id="manualPresets" aria-label="快捷填入季节天气">
+        <button type="button" class="preset-btn" data-min="2" data-max="8" data-cond="晴">❄️ 冷冬 2–8°C</button>
+        <button type="button" class="preset-btn" data-min="18" data-max="24" data-cond="多云">🍂 春秋 18–24°C</button>
+        <button type="button" class="preset-btn" data-min="26" data-max="31" data-cond="晴">🌤️ 初夏 26–31°C</button>
+        <button type="button" class="preset-btn" data-min="29" data-max="36" data-cond="晴">☀️ 盛夏 29–36°C</button>
+      </div>
       <div class="form-grid">
         <label>最低气温 °C
-          <input type="number" id="manMin" step="0.5" inputmode="decimal" placeholder="如 3">
+          <input type="number" id="manMin" step="0.5" inputmode="decimal" placeholder="如 18">
         </label>
         <label>最高气温 °C
-          <input type="number" id="manMax" step="0.5" inputmode="decimal" placeholder="如 9">
+          <input type="number" id="manMax" step="0.5" inputmode="decimal" placeholder="如 25">
         </label>
       </div>
       <label class="block-label">天气
         <select id="manCond">
           <option>晴</option><option>多云</option><option>阴</option>
-          <option>小雨</option><option>中雨</option><option>大雨</option><option>雨夹雪</option><option>雪</option>
+          <option>小雨</option><option>中雨</option><option>大雨</option><option>雷阵雨</option><option>雨夹雪</option><option>雪</option>
         </select>
       </label>
       <label class="check-row">
         <input type="checkbox" id="manWindy">
-        <span>室外有风 / 步行体感更冷（优先 4 层抗风）</span>
+        <span>室外有风 / 偏凉（冷天按步行风寒优先 4 层抗风）</span>
       </label>
       <div class="modal-actions">
         <button type="button" class="secondary-btn" id="manCancel">取消</button>
